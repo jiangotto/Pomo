@@ -36,28 +36,24 @@ module pmic_ctrl #(
 	localparam integer EN_WAIT_CYCLES =  67500; // 2.5 ms at 27 MHz
 	localparam integer READY_CYCLES   = 540000; // 20 ms at 27 MHz
 
-	reg [19:0] startup_cnt;
+	reg [19:0] delay_cnt;
 	reg        start;
 
 	always @(posedge clk or negedge rst_n) begin
 		if (!rst_n) begin
-			startup_cnt <= 20'd0;
 			start       <= 1'b0;
 			pmic_pwrup  <= 1'b0;
 		end else begin
 `ifdef PMIC_SY7636A
-			if (startup_cnt < PRE_EN_CYCLES + EN_WAIT_CYCLES) begin
-				startup_cnt <= startup_cnt + 20'd1;
-				if (startup_cnt >= PRE_EN_CYCLES - 1)
+			if (!start && (delay_cnt < PRE_EN_CYCLES + EN_WAIT_CYCLES)) begin
+				if (delay_cnt >= PRE_EN_CYCLES - 1)
 					pmic_pwrup <= 1'b1;
 			end else begin
 				pmic_pwrup <= 1'b1;
 				start      <= 1'b1;
 			end
 `else
-			if (startup_cnt < PRE_EN_CYCLES)
-				startup_cnt <= startup_cnt + 20'd1;
-			else
+			if (delay_cnt >= PRE_EN_CYCLES)
 				start <= 1'b1;
 			// Keep PWRUP low while programming the TPS65185. Once configured,
 			// power_on directly selects ACTIVE or STANDBY.
@@ -125,7 +121,27 @@ module pmic_ctrl #(
 	reg [7:0]  reg_data;
 	reg [7:0]  sr_data0;
 	reg [2:0]  config_cnt;
-	reg [19:0] ready_cnt;
+
+	// Startup and the post-I2C ready delay never overlap. One counter serves
+	// both intervals; transaction states keep it at zero between them.
+	always @(posedge clk or negedge rst_n) begin
+		if (!rst_n)
+			delay_cnt <= 20'd0;
+		else if (!start) begin
+`ifdef PMIC_SY7636A
+			if (delay_cnt < PRE_EN_CYCLES + EN_WAIT_CYCLES)
+`else
+			if (delay_cnt < PRE_EN_CYCLES)
+`endif
+				delay_cnt <= delay_cnt + 20'd1;
+			else
+				delay_cnt <= 20'd0;
+		end else if ((wr_index == 6'd12) && power_on) begin
+			if (delay_cnt < READY_CYCLES)
+				delay_cnt <= delay_cnt + 20'd1;
+		end else
+			delay_cnt <= 20'd0;
+	end
 
 	always @(*) begin
 		case (wr_index)
@@ -167,7 +183,6 @@ module pmic_ctrl #(
 			rd_reg0    <= 2'd0;
 			sr_data0   <= 8'd0;
 			config_cnt <= 3'd0;
-			ready_cnt  <= 20'd0;
 			done_flag  <= 1'b0;
 			error_flag <= 1'b0;
 		end else begin
@@ -200,11 +215,9 @@ module pmic_ctrl #(
 								config_cnt <= 3'd0;
 								wr_index   <= 6'd3;
 								wr_reg     <= 2'd0;
-								ready_cnt  <= 20'd0;
 							end else if (wr_index == 6'd11) begin
 								if (config_cnt == LAST_CONFIG) begin
 									wr_index  <= power_on ? 6'd12 : 6'd13;
-									ready_cnt <= 20'd0;
 								end else begin
 									config_cnt <= config_cnt + 3'd1;
 									wr_index   <= 6'd3;
@@ -221,7 +234,6 @@ module pmic_ctrl #(
 			end else if (wr_index == 6'd12) begin
 				if (!power_on) begin
 					done_flag <= 1'b0;
-					ready_cnt <= 20'd0;
 `ifdef PMIC_SY7636A
 					// Rewrite only OPERATION_MODE (0x00) with ON_OFF cleared.
 					config_cnt <= LAST_CONFIG;
@@ -230,9 +242,7 @@ module pmic_ctrl #(
 `else
 					wr_index <= 6'd13;
 `endif
-				end else if (ready_cnt < READY_CYCLES) begin
-					ready_cnt <= ready_cnt + 20'd1;
-				end else begin
+				end else if (delay_cnt >= READY_CYCLES) begin
 					done_flag <= 1'b1;
 				end
 			end else if (wr_index == 6'd13) begin
@@ -240,7 +250,6 @@ module pmic_ctrl #(
 				// interfaces stay alive so the same command path can power up.
 				done_flag <= 1'b0;
 				if (power_on) begin
-					ready_cnt <= 20'd0;
 `ifdef PMIC_SY7636A
 					// Rewrite OPERATION_MODE with ON_OFF set; no full reconfigure.
 					config_cnt <= LAST_CONFIG;

@@ -1,0 +1,58 @@
+{
+  "repository": "https://github.com/MindReset/read_pico_firmware",
+  "commit": "6a247cc94420b85c650b32a6b2c063a360070eee",
+  "files": {
+    "CMakeLists.txt": {
+      "url": "https://raw.githubusercontent.com/MindReset/read_pico_firmware/6a247cc94420b85c650b32a6b2c063a360070eee/components/e0470_epaper_waveform/CMakeLists.txt",
+      "sha256": "093d4a84633327d5931dcb0977680e25f58347c827a5e55b71d572998a534527"
+    },
+    "LICENSE": {
+      "url": "https://raw.githubusercontent.com/MindReset/read_pico_firmware/6a247cc94420b85c650b32a6b2c063a360070eee/components/e0470_epaper_waveform/LICENSE",
+      "sha256": "b7147589048285d212950e284ba51bf31facb620764a7ea773129c76560c7cc0"
+    },
+    "README.md": {
+      "url": "https://raw.githubusercontent.com/MindReset/read_pico_firmware/6a247cc94420b85c650b32a6b2c063a360070eee/components/e0470_epaper_waveform/README.md",
+      "sha256": "1e3ea7c46bd99a90c61834b4c8a557cf89b03740f1100fe09a9215d7ea733018"
+    },
+    "e0470_epaper_waveform.c": {
+      "url": "https://raw.githubusercontent.com/MindReset/read_pico_firmware/6a247cc94420b85c650b32a6b2c063a360070eee/components/e0470_epaper_waveform/e0470_epaper_waveform.c",
+      "sha256": "2be17e41e5d4a8013f7f0d92b7094799cf774bf2718ff2c1f55b01a31f6d1db2"
+    },
+    "e0470_waveform_trim.c": {
+      "url": "https://raw.githubusercontent.com/MindReset/read_pico_firmware/6a247cc94420b85c650b32a6b2c063a360070eee/components/e0470_epaper_waveform/e0470_waveform_trim.c",
+      "sha256": "137b3fffcf87df19f96b9662ca03d37a5e3278776d29d8018821da99ac63ae2e"
+    },
+    "idf_component.yml": {
+      "url": "https://raw.githubusercontent.com/MindReset/read_pico_firmware/6a247cc94420b85c650b32a6b2c063a360070eee/components/e0470_epaper_waveform/idf_component.yml",
+      "sha256": "2563c0a89c6357a41621dcc2f4f1e0f80b92c00b0875441bc2d812f8638bcab6"
+    },
+    "include/e0470_epaper_waveform.h": {
+      "url": "https://raw.githubusercontent.com/MindReset/read_pico_firmware/6a247cc94420b85c650b32a6b2c063a360070eee/components/e0470_epaper_waveform/include/e0470_epaper_waveform.h",
+      "sha256": "c3474d689d0d71ccc137adf6ea81bf1f57c9c7a42ff7a95da5e910ab7e0f7ffb"
+    },
+    "include/e0470_waveform_trim.h": {
+      "url": "https://raw.githubusercontent.com/MindReset/read_pico_firmware/6a247cc94420b85c650b32a6b2c063a360070eee/components/e0470_epaper_waveform/include/e0470_waveform_trim.h",
+      "sha256": "51277b6d91828cb3c4617ec754a0992b76395da8e885321a514ce753e71e9f93"
+    },
+    "waveforms/du.h": {
+      "url": "https://raw.githubusercontent.com/MindReset/read_pico_firmware/6a247cc94420b85c650b32a6b2c063a360070eee/components/e0470_epaper_waveform/waveforms/du.h",
+      "sha256": "8bd94b91e05dc5219d978c1358ae83b9bdcd00991eab91869bdb291c78bff38d"
+    },
+    "waveforms/gc16.h": {
+      "url": "https://raw.githubusercontent.com/MindReset/read_pico_firmware/6a247cc94420b85c650b32a6b2c063a360070eee/components/e0470_epaper_waveform/waveforms/gc16.h",
+      "sha256": "12b275d21abc1a578af2fcee87c1f64152e7dbe8eec7613f7d0d4ebead0ad9a1"
+    },
+    "waveforms/gl16.h": {
+      "url": "https://raw.githubusercontent.com/MindReset/read_pico_firmware/6a247cc94420b85c650b32a6b2c063a360070eee/components/e0470_epaper_waveform/waveforms/gl16.h",
+      "sha256": "98ff6c06d99f13ae4daf69096852814ae5a846b64605b54eb27fb56b0166279d"
+    },
+    "waveforms/gray8_gc16.h": {
+      "url": "https://raw.githubusercontent.com/MindReset/read_pico_firmware/6a247cc94420b85c650b32a6b2c063a360070eee/components/e0470_epaper_waveform/waveforms/gray8_gc16.h",
+      "sha256": "400c7d514ace230c806b83222d6524a180908505276a1bcd5cfcc244e4a7ef69"
+    },
+    "waveforms/gray8_gl16.h": {
+      "url": "https://raw.githubusercontent.com/MindReset/read_pico_firmware/6a247cc94420b85c650b32a6b2c063a360070eee/components/e0470_epaper_waveform/waveforms/gray8_gl16.h",
+      "sha256": "bf4ffbac31b95af6855bd51bccc38f88cce3470f3b39fd6a71ed1a6b1fe21569"
+    }
+  }
+}

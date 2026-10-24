@@ -1,0 +1,96 @@
+{
+  "upstream_commit": "6a247cc94420b85c650b32a6b2c063a360070eee",
+  "verification": "all 64x16x16 actions matched, including zero padding",
+  "tables": [
+    {
+      "name": "raw/du",
+      "phases": 20,
+      "checked_actions": 16384,
+      "mi_sha256": "f92b051f5c4c1500dc952fa20f93aa70989e9be56b140cb923683981ca1b2bdb"
+    },
+    {
+      "name": "raw/gc16",
+      "phases": 48,
+      "checked_actions": 16384,
+      "mi_sha256": "d56aea24c1b4ef07664b3e017a8f74e175f0cf3446fef9bbb9eabc436dafe480"
+    },
+    {
+      "name": "raw/gl16",
+      "phases": 48,
+      "checked_actions": 16384,
+      "mi_sha256": "2da99403ac14b447a97e4de798219c16cf82da933b3d1facc83c44345876f242"
+    },
+    {
+      "name": "raw/gray8_gc16",
+      "phases": 30,
+      "checked_actions": 16384,
+      "mi_sha256": "bc7f0487d19e51420ac3336237cb0ad294db4f5a5eae027ec56248dae755af99"
+    },
+    {
+      "name": "raw/gray8_gl16",
+      "phases": 30,
+      "checked_actions": 16384,
+      "mi_sha256": "66723d532f4c74a519c7b45a2a9e01b8cf0f79bdcdb725eb5e174b5e13b6141f"
+    },
+    {
+      "name": "full/du",
+      "phases": 20,
+      "checked_actions": 16384,
+      "mi_sha256": "7b20bd5375343ffb15bf04d5da408968c2a02a666b31feb205244e852592c39a"
+    },
+    {
+      "name": "full/gc16",
+      "phases": 48,
+      "checked_actions": 16384,
+      "mi_sha256": "be272db194589e159c8761d2ea71944eeb47f7f1a8217c1625e727ff9796a834"
+    },
+    {
+      "name": "full/gl16",
+      "phases": 48,
+      "checked_actions": 16384,
+      "mi_sha256": "392f82c38d1001af26df35bee53dfae48d0574afbf444b7e80b32b814a3ada89"
+    },
+    {
+      "name": "default/du",
+      "phases": 20,
+      "checked_actions": 16384,
+      "mi_sha256": "cda10e3eb8752b729c2fc31480cdff4f8d5e12f91219de92f455bb39b3bf59d1"
+    },
+    {
+      "name": "default/gc16",
+      "phases": 36,
+      "checked_actions": 16384,
+      "mi_sha256": "f0c2cd85d9dfeb38b5077e045336096c487de2297324adc17935f81fcbc85c56"
+    },
+    {
+      "name": "default/gl16",
+      "phases": 37,
+      "checked_actions": 16384,
+      "mi_sha256": "1ebdc700608c10c8c18d08d0689f9d789025c24948e71f8681b6ed94f4a188d2"
+    },
+    {
+      "name": "gray8/du",
+      "phases": 20,
+      "checked_actions": 16384,
+      "mi_sha256": "be3ba2b2e869ba4a1ae6ac9137d3626f587f7e4f6fe6813e346c4a1952263de5"
+    },
+    {
+      "name": "gray8/gc16",
+      "phases": 30,
+      "checked_actions": 16384,
+      "mi_sha256": "a54d315f9d3abfcf3d88a8dd28adeb2c982de19d745f68187533b875fd5a84bf"
+    },
+    {
+      "name": "gray8/gl16",
+      "phases": 30,
+      "checked_actions": 16384,
+      "mi_sha256": "13c8405377a23d594fcbfc61498257b2569f476969053ec541deb55aa4165f0d"
+    },
+    {
+      "name": "follow/du",
+      "phases": 8,
+      "checked_actions": 16384,
+      "mi_sha256": "9e9b65c1285a37e68066275be2eee156812cf4d839a2861aac8eef3a8ab56479"
+    }
+  ]
+}

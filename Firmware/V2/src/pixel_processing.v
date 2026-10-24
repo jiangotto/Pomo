@@ -45,15 +45,15 @@ module pixel_processing (
 	localparam MODE_AUTO_LUT_NO_DITHER = 4'd12; // 1100
 	localparam MODE_AUTO_LUT_BLUE_NOISE = 4'd13; // 1101
 
-	localparam FASTM_B2W_FRAMES = 6'd8;
-	localparam FASTM_W2B_FRAMES = 6'd8;
+	localparam FASTM_B2W_FRAMES = 6'd9;
+	localparam FASTM_W2B_FRAMES = 6'd9;
 
 	localparam FASTG_HOLDOFF_FRAMES = 6'd1;
 	localparam FASTG_B2G_FRAMES = 6'd2;
 	localparam FASTG_W2G_FRAMES = 6'd2;
 	localparam FASTG_SETTLE_FRAMES = 6'd5;
 
-	localparam AUTOLUT_HOLDOFF_FRAMES = 6'd10;
+	localparam AUTOLUT_HOLDOFF_FRAMES = 6'd62;
 
 	wire [5:0] fastg_g2w_frames =
 		(pixel_prev == 4'd0) ? 6'd9 : // Black to white
