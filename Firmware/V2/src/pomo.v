@@ -12,6 +12,10 @@
 `include "defines.vh"
 
 module pomo (
+	input wire lut_wr_clk, lut_wr_en,
+	input wire [11:0] lut_wr_addr,
+	input wire [7:0] lut_wr_data,
+	input wire [5:0] lut_last_phase,
 	input  wire         clk,
 	input  wire         sys_ready,
 	input  wire         rst,
@@ -89,7 +93,8 @@ module pomo (
 	reg        frame_valid;
 	reg        frame_first_line;
 	reg        vsync_just_hit;
-	reg [10:0] scan_v_cnt;
+	localparam SCAN_COUNT_WIDTH = $clog2(VFP + VSYNC + VBP + VACT);
+	reg [SCAN_COUNT_WIDTH-1:0] scan_v_cnt;
 	reg [5:0]  al_framecnt;
 
 	always @(posedge clk) begin
@@ -97,41 +102,41 @@ module pomo (
 			frame_valid      <= 1'b0;
 			frame_first_line <= 1'b0;
 			vsync_just_hit   <= 1'b0;
-			scan_v_cnt       <= 11'd0;
-			al_framecnt      <= `LUT_FRAMES;
+			scan_v_cnt       <= 0;
+			al_framecnt      <= lut_last_phase;
 		end else if (!sys_ready_clk) begin
 			frame_valid      <= 1'b0;
 			frame_first_line <= 1'b0;
 			vsync_just_hit   <= 1'b0;
-			scan_v_cnt       <= 11'd0;
-			al_framecnt      <= `LUT_FRAMES;
+			scan_v_cnt       <= 0;
+			al_framecnt      <= lut_last_phase;
 		end else begin
 			vsync_just_hit <= vin_vsync_rise;
 
 			if (vin_vsync_rise) begin
 				frame_valid      <= 1'b0;
 				frame_first_line <= 1'b1;
-				scan_v_cnt       <= 11'd0;
+				scan_v_cnt       <= 0;
 				if (al_framecnt == 6'd0)
-					al_framecnt <= `LUT_FRAMES;
+					al_framecnt <= lut_last_phase;
 				else
 					al_framecnt <= al_framecnt - 6'd1;
 			end else if ((frame_first_line && vin_hsync_rise) || (vsync_just_hit && vin_hsync)) begin
 				frame_valid      <= sys_ready_clk;
 				frame_first_line <= 1'b0;
-				scan_v_cnt       <= 11'd0;
+				scan_v_cnt       <= 0;
 			end else if (frame_valid && vin_hsync_rise) begin
 				frame_first_line <= 1'b0;
 				if (scan_v_cnt == (VFP + VSYNC + VBP + VACT - 1'b1)) begin
-					scan_v_cnt  <= 11'd0;
+					scan_v_cnt  <= 0;
 					frame_valid <= 1'b0;
 				end else begin
-					scan_v_cnt <= scan_v_cnt + 11'd1;
+					scan_v_cnt <= scan_v_cnt + 1'b1;
 				end
 			end else if (frame_valid) begin
 				frame_first_line <= 1'b0;
 			end else begin
-				scan_v_cnt       <= 11'd0;
+				scan_v_cnt       <= 0;
 				frame_valid      <= 1'b0;
 				frame_first_line <= 1'b0;
 			end
@@ -231,7 +236,8 @@ module pomo (
 	localparam INIT_NORMAL   = 2'd2;
 
 	reg [1:0] init_state;
-	reg [9:0] clear_frame_cnt;
+	localparam CLEAR_COUNT_WIDTH = (`CLEAR_FRAMES < 1) ? 1 : $clog2(`CLEAR_FRAMES + 1);
+	reg [CLEAR_COUNT_WIDTH-1:0] clear_frame_cnt;
 	reg [3:0] requested_mode;
 
 	function is_display_mode;
@@ -245,7 +251,7 @@ module pomo (
 	always @(posedge clk) begin
 		if (rst) begin
 			init_state      <= INIT_IDLE;
-			clear_frame_cnt <= 10'd0;
+			clear_frame_cnt <= 0;
 			requested_mode  <= `EPD_DEFAULT_MODE;
 			active_mode     <= `EPD_DEFAULT_MODE;
 		end else begin
@@ -255,12 +261,12 @@ module pomo (
 			if (!sys_ready_clk) begin
 				// A PMIC power cycle always restarts the normal clear sequence.
 				init_state      <= INIT_IDLE;
-				clear_frame_cnt <= 10'd0;
+				clear_frame_cnt <= 0;
 			end else if (reinit_cmd_valid) begin
 				// Preserve requested_mode, but restart the complete initialization
 				// clear at the next clean input-frame boundary.
 				init_state      <= INIT_IDLE;
-				clear_frame_cnt <= 10'd0;
+				clear_frame_cnt <= 0;
 			end else case (init_state)
 				INIT_IDLE: begin
 					if (sys_ready_clk && vin_vsync_rise) begin
@@ -272,12 +278,12 @@ module pomo (
 					if (vin_vsync_rise) begin
 						if (requested_mode != active_mode) begin
 							active_mode <= requested_mode;
-							clear_frame_cnt <= 10'd0;
+							clear_frame_cnt <= 0;
 						end else if (clear_frame_cnt == `CLEAR_FRAMES) begin
 							init_state <= INIT_NORMAL;
-							clear_frame_cnt <= 10'd0;
+							clear_frame_cnt <= 0;
 						end else begin
-							clear_frame_cnt <= clear_frame_cnt + 10'd1;
+							clear_frame_cnt <= clear_frame_cnt + 1'b1;
 						end
 					end
 				end
@@ -285,7 +291,7 @@ module pomo (
 					if (vin_vsync_rise && (requested_mode != active_mode)) begin
 						active_mode <= requested_mode;
 						init_state <= INIT_CLEARING;
-						clear_frame_cnt <= 10'd0;
+						clear_frame_cnt <= 0;
 					end
 				end
 			endcase
@@ -381,7 +387,7 @@ module pomo (
 		wire       s3_dith_1b;
 		wire [3:0] s3_dith_4b;
 
-		blue_noise_dithering u_dith (
+		blue_noise_dithering #(.INPUT_IS_Y4(1)) u_dith (
 			.clk     (clk),
 			.rst     (rst),
 			.vin     (s2_vin_linear),
@@ -432,7 +438,7 @@ module pomo (
 	wire [5:0] wvfm_fcnt_local_counter = al_framecnt;
 	wire [5:0] wvfm_fcnt = use_local_counter ?
 			wvfm_fcnt_local_counter : wvfm_fcnt_global_counter;
-	wire [5:0] wvfm_fseq = `LUT_FRAMES - wvfm_fcnt;
+	wire [5:0] wvfm_fseq = lut_last_phase - wvfm_fcnt;
 	wire [3:0] wvfm_src_global_counter = wvfm_bi[13:10];
 	wire [3:0] wvfm_src_local_counter = wvfm_bi[7:4];
 	wire [3:0] wvfm_src = use_local_counter ?
@@ -441,6 +447,8 @@ module pomo (
 	assign ram_addr_rd = {wvfm_fseq, wvfm_tgt, wvfm_src};
 
 	wvfmlut u_wcfmlut (
+		.wr_clk(lut_wr_clk), .wr_en(lut_wr_en),
+		.wr_addr(lut_wr_addr), .wr_data(lut_wr_data),
 		.clk    (clk),
 		.rst    (rst),
 		.en     (s3_active),

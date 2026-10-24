@@ -22,6 +22,8 @@ module pmic_ctrl #(
 	output reg  error_flag
 );
 
+	reg [3:0]  wr_index; // States 0..13.
+
 `ifdef PMIC_SY7636A
 	localparam [6:0] DEV_ADDR = 7'h62;
 	localparam [2:0] LAST_CONFIG = 3'd4;
@@ -57,7 +59,7 @@ module pmic_ctrl #(
 				start <= 1'b1;
 			// Keep PWRUP low while programming the TPS65185. Once configured,
 			// power_on directly selects ACTIVE or STANDBY.
-			pmic_pwrup <= power_on && (wr_index >= 6'd12);
+			pmic_pwrup <= power_on && (wr_index >= 4'd12);
 `endif
 		end
 	end
@@ -114,7 +116,6 @@ module pmic_ctrl #(
 `endif
 	end
 
-	reg [5:0]  wr_index;
 	reg [1:0]  wr_reg;
 	reg [1:0]  rd_reg0;
 	reg [2:0]  reg_addr;
@@ -136,7 +137,7 @@ module pmic_ctrl #(
 				delay_cnt <= delay_cnt + 20'd1;
 			else
 				delay_cnt <= 20'd0;
-		end else if ((wr_index == 6'd12) && power_on) begin
+		end else if ((wr_index == 4'd12) && power_on) begin
 			if (delay_cnt < READY_CYCLES)
 				delay_cnt <= delay_cnt + 20'd1;
 		end else
@@ -145,16 +146,16 @@ module pmic_ctrl #(
 
 	always @(*) begin
 		case (wr_index)
-			6'd0:  begin reg_addr = PRERLO; reg_data = CLK_DIV_L; end
-			6'd1:  begin reg_addr = PRERHI; reg_data = CLK_DIV_H; end
-			6'd2:  begin reg_addr = CTR;    reg_data = EN_IP; end
-			6'd3:  begin reg_addr = TXR;    reg_data = {DEV_ADDR, WR}; end
-			6'd4:  begin reg_addr = CR;     reg_data = STA_WR_CR; end
-			6'd5:  begin reg_addr = SR;     reg_data = 8'h00; end
-			6'd6:  begin reg_addr = TXR;    reg_data = pmic_config[config_cnt][15:8]; end
-			6'd7:  begin reg_addr = CR;     reg_data = WR_CR; end
-			6'd8:  begin reg_addr = SR;     reg_data = 8'h00; end
-			6'd9:  begin
+			4'd0:  begin reg_addr = PRERLO; reg_data = CLK_DIV_L; end
+			4'd1:  begin reg_addr = PRERHI; reg_data = CLK_DIV_H; end
+			4'd2:  begin reg_addr = CTR;    reg_data = EN_IP; end
+			4'd3:  begin reg_addr = TXR;    reg_data = {DEV_ADDR, WR}; end
+			4'd4:  begin reg_addr = CR;     reg_data = STA_WR_CR; end
+			4'd5:  begin reg_addr = SR;     reg_data = 8'h00; end
+			4'd6:  begin reg_addr = TXR;    reg_data = pmic_config[config_cnt][15:8]; end
+			4'd7:  begin reg_addr = CR;     reg_data = WR_CR; end
+			4'd8:  begin reg_addr = SR;     reg_data = 8'h00; end
+			4'd9:  begin
 				reg_addr = TXR;
 `ifdef PMIC_SY7636A
 				// Keep EN high in STANDBY. Clearing ON_OFF starts the PMIC's
@@ -165,8 +166,8 @@ module pmic_ctrl #(
 				reg_data = pmic_config[config_cnt][7:0];
 `endif
 			end
-			6'd10: begin reg_addr = CR;     reg_data = STP_WR_CR; end
-			6'd11: begin reg_addr = SR;     reg_data = 8'h00; end
+			4'd10: begin reg_addr = CR;     reg_data = STP_WR_CR; end
+			4'd11: begin reg_addr = SR;     reg_data = 8'h00; end
 			default: begin reg_addr = 3'd0; reg_data = 8'h00; end
 		endcase
 	end
@@ -178,7 +179,7 @@ module pmic_ctrl #(
 			I_WDATA    <= 8'd0;
 			I_RX_EN    <= 1'b0;
 			I_RADDR    <= 3'd0;
-			wr_index   <= 6'd0;
+			wr_index   <= 4'd0;
 			wr_reg     <= 2'd0;
 			rd_reg0    <= 2'd0;
 			sr_data0   <= 8'd0;
@@ -186,12 +187,12 @@ module pmic_ctrl #(
 			done_flag  <= 1'b0;
 			error_flag <= 1'b0;
 		end else begin
-			if ((wr_index <= 6'd4) || (wr_index == 6'd6) ||
-			    (wr_index == 6'd7) || (wr_index == 6'd9) ||
-			    (wr_index == 6'd10)) begin
+			if ((wr_index <= 4'd4) || (wr_index == 4'd6) ||
+			    (wr_index == 4'd7) || (wr_index == 4'd9) ||
+			    (wr_index == 4'd10)) begin
 				case (wr_reg)
 					2'd0: begin
-						if (start || (wr_index != 6'd0)) begin
+						if (start || (wr_index != 4'd0)) begin
 							I_TX_EN <= 1'b1;
 							I_WADDR <= reg_addr;
 							I_WDATA <= reg_data;
@@ -199,10 +200,10 @@ module pmic_ctrl #(
 						end
 					end
 					2'd1: begin I_TX_EN <= 1'b0; wr_reg <= 2'd2; end
-					default: begin wr_index <= wr_index + 6'd1; wr_reg <= 2'd0; end
+					default: begin wr_index <= wr_index + 4'd1; wr_reg <= 2'd0; end
 				endcase
-			end else if ((wr_index == 6'd5) || (wr_index == 6'd8) ||
-			             (wr_index == 6'd11)) begin
+			end else if ((wr_index == 4'd5) || (wr_index == 4'd8) ||
+			             (wr_index == 4'd11)) begin
 				case (rd_reg0)
 					2'd0: begin I_RX_EN <= 1'b1; I_RADDR <= SR; rd_reg0 <= 2'd1; end
 					2'd1: begin I_RX_EN <= 1'b0; rd_reg0 <= 2'd2; end
@@ -213,17 +214,17 @@ module pmic_ctrl #(
 								error_flag <= 1'b1;
 								done_flag  <= 1'b0;
 								config_cnt <= 3'd0;
-								wr_index   <= 6'd3;
+								wr_index   <= 4'd3;
 								wr_reg     <= 2'd0;
-							end else if (wr_index == 6'd11) begin
+							end else if (wr_index == 4'd11) begin
 								if (config_cnt == LAST_CONFIG) begin
-									wr_index  <= power_on ? 6'd12 : 6'd13;
+									wr_index  <= power_on ? 4'd12 : 4'd13;
 								end else begin
 									config_cnt <= config_cnt + 3'd1;
-									wr_index   <= 6'd3;
+									wr_index   <= 4'd3;
 								end
 							end else begin
-								wr_index <= wr_index + 6'd1;
+								wr_index <= wr_index + 4'd1;
 							end
 							rd_reg0 <= 2'd0;
 						end else begin
@@ -231,21 +232,21 @@ module pmic_ctrl #(
 						end
 					end
 				endcase
-			end else if (wr_index == 6'd12) begin
+			end else if (wr_index == 4'd12) begin
 				if (!power_on) begin
 					done_flag <= 1'b0;
 `ifdef PMIC_SY7636A
 					// Rewrite only OPERATION_MODE (0x00) with ON_OFF cleared.
 					config_cnt <= LAST_CONFIG;
-					wr_index   <= 6'd3;
+					wr_index   <= 4'd3;
 					wr_reg     <= 2'd0;
 `else
-					wr_index <= 6'd13;
+					wr_index <= 4'd13;
 `endif
 				end else if (delay_cnt >= READY_CYCLES) begin
 					done_flag <= 1'b1;
 				end
-			end else if (wr_index == 6'd13) begin
+			end else if (wr_index == 4'd13) begin
 				// OFF means STANDBY for both supported PMICs. Their control
 				// interfaces stay alive so the same command path can power up.
 				done_flag <= 1'b0;
@@ -253,10 +254,10 @@ module pmic_ctrl #(
 `ifdef PMIC_SY7636A
 					// Rewrite OPERATION_MODE with ON_OFF set; no full reconfigure.
 					config_cnt <= LAST_CONFIG;
-					wr_index   <= 6'd3;
+					wr_index   <= 4'd3;
 					wr_reg     <= 2'd0;
 `else
-					wr_index <= 6'd12;
+					wr_index <= 4'd12;
 `endif
 				end
 			end

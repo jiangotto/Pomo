@@ -79,13 +79,38 @@ module top (
 	// =========================================================================
 	// PMIC control
 	// =========================================================================
+	wire lut_command_valid, lut_write_enable, lut_valid;
+	wire [1:0] lut_command;
+	wire [7:0] lut_value, lut_write_data;
+	wire [31:0] lut_payload;
+	wire [3:0] lut_payload_dv;
+	wire [15:0] lut_length;
+	wire lut_clk, lut_start, lut_done, lut_crc_ok;
+	wire [11:0] lut_write_address;
+	wire [5:0] lut_last_phase;
+	lut_loader u_lut_loader (
+		.clk(lut_clk), .rst_n(sys_rst_n),
+		.packet_start(lut_start), .packet_length(lut_length),
+		.payload(lut_payload), .payload_dv(lut_payload_dv),
+		.packet_done(lut_done), .packet_crc_ok(lut_crc_ok),
+		.command_valid(lut_command_valid), .command(lut_command), .value(lut_value),
+		.write_enable(lut_write_enable), .write_address(lut_write_address),
+		.write_data(lut_write_data), .valid(lut_valid), .last_phase(lut_last_phase)
+	);
 	wire pmic_ready;
 	wire mipi_power_request;
+	// Loader state lives in the MIPI word-clock domain. Synchronize the
+	// retained request for the PMIC; raw invalid still clamps panel pins.
+	(* ASYNC_REG = "TRUE", syn_preserve = 1 *) reg [1:0] lut_valid_sync;
+	always @(posedge sys_clk or negedge sys_rst_n) begin
+		if (!sys_rst_n) lut_valid_sync <= 2'b11;
+		else lut_valid_sync <= {lut_valid_sync[0], lut_valid};
+	end
 	wire panel_power_request;
 	`ifdef EPD_INTERNAL_TEST
-	assign panel_power_request = 1'b1;
+	assign panel_power_request = lut_valid_sync[1];
 	`else
-	assign panel_power_request = mipi_power_request;
+	assign panel_power_request = mipi_power_request & lut_valid_sync[1];
 	`endif
 	assign sys_ready = pmic_ready & init_done;
 
@@ -153,6 +178,11 @@ module top (
 		.v_mode_cmd_value(mipi_mode_cmd_value),
 		.v_reinit_cmd_valid(mipi_reinit_cmd_valid),
 		.v_power_request(mipi_power_request),
+		.v_lut_clk(lut_clk), .v_lut_start(lut_start),
+		.v_lut_done(lut_done), .v_lut_crc_ok(lut_crc_ok), .v_lut_length(lut_length),
+		.v_lut_payload(lut_payload), .v_lut_payload_dv(lut_payload_dv),
+		.v_lut_cmd_valid(lut_command_valid),
+		.v_lut_cmd(lut_command), .v_lut_value(lut_value),
 		.v_stream_fault(mipi_stream_fault)
 	);
 
@@ -242,7 +272,7 @@ module top (
 	wire        epd_sdle_raw;
 	wire        epd_sdce_raw;
 	wire [15:0] epd_data_raw;
-	wire        panel_output_enable = sys_ready & panel_power_request;
+	wire        panel_output_enable = sys_ready & panel_power_request & lut_valid;
 	localparam [20:0] EPD_OUTPUT_SAFE = {1'b0, 1'b1, 1'b0, 1'b0, 1'b1, 16'b0};
 
 	assign {epd_gdclk, epd_gdsp, epd_sdclk, epd_sdle, epd_sdce, epd_data} =
@@ -250,7 +280,16 @@ module top (
 		{epd_gdclk_raw, epd_gdsp_raw, epd_sdclk_raw,
 		 epd_sdle_raw, epd_sdce_raw, epd_data_raw} : EPD_OUTPUT_SAFE;
 
+	// Metadata changes while the bank is invalid, before COMMIT/PMIC restart.
+	(* ASYNC_REG = "TRUE", syn_preserve = 1 *) reg [5:0] lut_phase_sync0, lut_phase_sync1;
+	always @(posedge vin_pclk) begin
+		lut_phase_sync0 <= lut_last_phase;
+		lut_phase_sync1 <= lut_phase_sync0;
+	end
 	pomo u_pomo (
+		.lut_wr_clk(lut_clk), .lut_wr_en(lut_write_enable),
+		.lut_wr_addr(lut_write_address), .lut_wr_data(lut_write_data),
+		.lut_last_phase(lut_phase_sync1),
 		.clk        (vin_pclk),
 		.sys_ready  (sys_ready),
 		.rst        (~video_domain_rst_n),

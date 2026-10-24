@@ -34,6 +34,13 @@ module vin_mipi (
 	output wire         v_de,     // filtered active-video region
 	output wire [3:0]   v_pixel,
 	output wire         v_ready,
+	output wire         v_lut_clk, v_lut_start, v_lut_done, v_lut_crc_ok,
+	output wire [15:0]  v_lut_length,
+	output wire [31:0]  v_lut_payload,
+	output wire [3:0]   v_lut_payload_dv,
+	output wire         v_lut_cmd_valid,
+	output wire [1:0]   v_lut_cmd,
+	output wire [7:0]   v_lut_value,
 	output wire         v_mode_cmd_valid,
 	output wire [3:0]   v_mode_cmd_value,
 	output wire         v_reinit_cmd_valid,
@@ -83,6 +90,7 @@ module vin_mipi (
 	wire [`MIPI_RX_LANES*2-1:0]  o_payload_dv;
 	wire        ecc_ok;
 	wire        long_packet_done;
+	wire o_long_start;
 	wire        payload_crc_ok;
 	wire        lp_sp_en;
 	wire [5:0]  lp_sp_dt;
@@ -259,7 +267,8 @@ module vin_mipi (
 	// =========================================================================
 	mipi_dsi_rx_custom #(
 		.LANES    (`MIPI_RX_LANES),
-		.CHECK_CRC(`MIPI_RX_AUTO_TRAIN)
+		.CHECK_CRC(1),
+		.ACCEPT_GENERIC_LONG(`MIPI_RX_LANES == 2)
 	) u_mipi_protocol (
 		.reset_n   (rx_stream_rst_n),
 		.clk_word  (clk_byte_out),
@@ -267,7 +276,7 @@ module vin_mipi (
 		.ref_dt    (6'h3e),
 		.data_in   (dphy_data_bus),
 		.sp_en     (o_sp_en),
-		.lp_en     (),
+		.lp_en     (o_long_start),
 		.lp_av_en  (o_lp_av_en),
 		.ecc_ok    (ecc_ok),
 		.ecc       (),
@@ -281,6 +290,14 @@ module vin_mipi (
 		.long_packet_done(long_packet_done),
 		.payload_crc_ok(payload_crc_ok)
 	);
+
+	assign v_lut_clk = clk_byte_out;
+	assign v_lut_start = o_long_start && o_dt == 6'h29;
+	assign v_lut_length = o_wc;
+	assign v_lut_payload = o_payload;
+	assign v_lut_payload_dv = (o_dt == 6'h29) ? o_payload_dv : 4'd0;
+	assign v_lut_done = long_packet_done && o_dt == 6'h29;
+	assign v_lut_crc_ok = payload_crc_ok;
 
 	reg o_sp_en_dl;
 	reg o_lp_av_en_dl;
@@ -306,7 +323,7 @@ module vin_mipi (
 			o_wc_dl         <= o_wc;
 			o_sp_dt_dl      <= o_sp_dt;
 			o_payload_dl    <= o_payload;
-			o_payload_dv_dl <= o_payload_dv;
+			o_payload_dv_dl <= (o_dt == 6'h3e) ? o_payload_dv : 0;
 		end
 	end
 
@@ -414,6 +431,7 @@ module vin_mipi (
 		.lp_sp_en      (lp_sp_en),
 		.lp_dt         (lp_sp_dt),
 		.lp_wc         (lp_sp_wc),
+		.lut_command_valid(v_lut_cmd_valid), .lut_command(v_lut_cmd), .lut_value(v_lut_value),
 		.mode_write    (v_mode_cmd_valid),
 		.mode_value    (v_mode_cmd_value),
 		.panel_power   (tcon_power_request),

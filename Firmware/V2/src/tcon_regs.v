@@ -25,11 +25,20 @@ module tcon_regs (
 	input  wire [5:0]  lp_dt,
 	input  wire [15:0] lp_wc,
 
+	output wire        lut_command_valid,
+	output wire [1:0]  lut_command,
+	output wire [7:0]  lut_value,
 	output wire        mode_write,
 	output wire [3:0]  mode_value,
 	output wire        panel_power,
 	output wire        reinit_request
 );
+    // LUT transport stays in the byte-clock domain; no payload CDC/FIFO.
+    // LPDT mode/power/reinitialize controls below remain in the sys domain.
+    assign lut_command_valid = sp_en && ecc_ok && dt == 6'h23 && wc[7:2] == 6'h18;
+    assign lut_command = wc[1:0];
+    assign lut_value = wc[15:8];
+
 	localparam [7:0] REG_DISPLAY_MODE = 8'h50;
 	localparam [7:0] REG_PANEL_POWER  = 8'h51;
 	localparam [7:0] REG_REINITIALIZE = 8'h52;

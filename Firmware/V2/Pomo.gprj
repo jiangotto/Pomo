@@ -19,12 +19,14 @@
         <File path="src/gowin_pllvr/gowin_pllvr_m2d3.v" type="file.verilog" enable="1"/>
         <File path="src/gowin_pllvr/gowin_pllvr_m4d3.v" type="file.verilog" enable="1"/>
         <File path="src/gowin_pllvr/gowin_pllvr_m8d3.v" type="file.verilog" enable="1"/>
-        <File path="src/gowin_prom/gowin_prom_lut16.v" type="file.verilog" enable="1"/>
+        <File path="src/gowin_prom/gowin_prom_lut16.v" type="file.verilog" enable="0"/>
         <File path="src/gowin_prom/gowin_prom_noise.v" type="file.verilog" enable="1"/>
+        <File path="src/gowin_sdpb/gowin_sdpb_lut16.v" type="file.verilog" enable="1"/>
         <File path="src/gowin_sp/gowin_sp_error.v" type="file.verilog" enable="1"/>
         <File path="src/hyperram_memory_interface/hyperram_memory_interface.v" type="file.verilog" enable="1"/>
         <File path="src/i2c_master/i2c_master.v" type="file.verilog" enable="1"/>
         <File path="src/internal_video_gen.v" type="file.verilog" enable="1"/>
+        <File path="src/lut_loader.v" type="file.verilog" enable="1"/>
         <File path="src/mipi_b2p_custom.v" type="file.verilog" enable="1"/>
         <File path="src/mipi_byte_to_pixel_converter/mipi_byte_to_pixel_converter.v" type="file.verilog" enable="1"/>
         <File path="src/mipi_dphy_rx_custom.v" type="file.verilog" enable="1"/>

@@ -10,7 +10,8 @@
 
 module mipi_dsi_rx_custom #(
 	parameter integer LANES = 2,
-	parameter integer CHECK_CRC = 1
+	parameter integer CHECK_CRC = 1,
+	parameter integer ACCEPT_GENERIC_LONG = 0
 ) (
 	input  wire                    reset_n,
 	input  wire                    clk_word,
@@ -201,9 +202,9 @@ module mipi_dsi_rx_custom #(
 							if(completed_header==32'h010f0f08)begin sp_en<=1;state<=ST_HOLD;header_count<=0;header_prefix<=0;end
 							else if(is_long_packet(completed_header[5:0]))begin
 								lp_en<=1;lp_av_en<=(completed_header[5:0]==ref_dt);
-								packet_is_ref<=(completed_header[5:0]==ref_dt);crc_header_ok<=header_good;
+								packet_is_ref<=((completed_header[5:0]==ref_dt)||(ACCEPT_GENERIC_LONG && completed_header[5:0]==6'h29));crc_header_ok<=header_good;
 								take=(completed_header[23:8]<available)?completed_header[11:8]:available;
-								if(completed_header[5:0]==ref_dt)begin payload<=after_header;payload_dv<=valid_mask8(take);end
+								if((completed_header[5:0]==ref_dt)||(ACCEPT_GENERIC_LONG && completed_header[5:0]==6'h29))begin payload<=after_header;payload_dv<=valid_mask8(take);end
 								crc_take=({1'b0,completed_header[23:8]}+17'd2<available)?completed_header[11:8]+2:available;
 								crc_next=(CHECK_CRC!=0)?crc16_bytes(16'hffff,{32'd0,after_header},crc_take):16'hffff;
 								crc_reg<=crc_next;

@@ -196,6 +196,10 @@ panel-init-sequence = [
 
 `52 A5` 不会关闭 PMIC，也不会复位 MIPI 接收器。它会让面板状态机回到 `INIT_IDLE`，在下一个完整帧边界开始 `INIT_CLEARING`，同时保留当前请求的显示模式。固定使用 `A5` 作为确认值，可降低其他短包被误识别为全屏清除命令的概率。
 
+### 运行时上传波形 LUT
+
+V2 默认双 Lane 配置支持通过 MIPI Generic Long Write（`0x29`）上传完整 MI 波形，短包负责控制，并可设置 1～64 帧的实际播放长度。主机保存多份 MI，选择一份上传到原有的两块波形 RAM；成功后重新初始化面板。上传期间停止驱动，失败后须完整重传。协议、转换脚本和验证方法见 [LUT 上传说明](Firmware/V2/scripts/LUT_UPLOAD.md)。
+
 ### 确定 MIPI 扫描时序
 
 `DEFAULT_H*` 和 `DEFAULT_V*` 描述通过 MIPI DSI 接收到的视频时序，必须与主机实际生成的显示模式完全一致。这些参数不是从墨水屏 Gate Driver 的消隐要求中直接抄来的。

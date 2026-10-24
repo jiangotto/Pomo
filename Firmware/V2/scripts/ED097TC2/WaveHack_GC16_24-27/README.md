@@ -32,11 +32,13 @@ python Firmware/V2/scripts/wavehack_to_mi.py Firmware/V2/scripts/ED097TC2/WaveHa
 
 ## 在 V2 启用
 
-1. 将此目录的 `gc16.mi` 复制到 `Firmware/V2/waveform/gc16.mi`。
-2. 将 `Firmware/V2/src/defines.vh` 中的 `LUT_FRAMES` 设置为 `6'd39`。
-3. 确认 `gowin_prom_lut16.ipc` 的 `MEM_FILE` 指向 `../../waveform/gc16.mi`，在 Gowin 中重新生成 `Gowin_pROM_LUT16` IP，再重新综合和生成 bitstream。
-4. 使用会读取 LUT 的刷新模式（例如项目中的 auto LUT 模式 C）；默认纯黑白模式 8 不读取这份灰阶 LUT。
+当前 V2 可直接在线上传，无需重新生成 pROM IP。在仓库根目录执行：
 
-本次只提供转换文件，未修改当前固件的 LUT、默认模式、帧数或面板时序。
+```powershell
+python Firmware/V2/scripts/lut_upload.py Firmware/V2/scripts/ED097TC2/WaveHack_GC16_24-27/gc16.mi --frames 39 --select-autolut -o tmp/gc16-upload.dts
+```
+
+将生成的命令序列交给主机驱动发送。协议和运行时切换方法见 [LUT 上传说明](../../LUT_UPLOAD.md)。默认纯黑白模式 8 不读取这份灰阶 LUT；`--select-autolut` 会附加模式 C 选择命令。转换文件本身没有修改当前上电默认波形或面板时序。
+
 转换验证覆盖全部 9984 个驱动状态、CSV/MI 往返及零填充；尚未进行屏幕实测。
 周期长度取决于屏幕扫描时序，格式转换不等同于验证原采样时序与当前面板配置一致。

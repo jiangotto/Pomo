@@ -20,7 +20,7 @@
 
 `timescale 1ns / 1ps
 `default_nettype none
-module blue_noise_dithering (
+module blue_noise_dithering #(parameter INPUT_IS_Y4 = 0) (
 	input  wire       clk,
 	input  wire       rst,
 	input  wire [7:0] vin,
@@ -58,10 +58,13 @@ module blue_noise_dithering (
 	wire [7:0] c_4b = add_4b[8] ?
 		(b_signed_4b[7] ? 8'h00 : 8'hFF) : add_4b[7:0];
 
-	always @(posedge clk) begin
-		vout_1b <= c_1b[7];
-		vout_4b <= c_4b[7:4];
-	end
+    // With vin = Y4 << 4, the threshold carry depends only on the high
+    // nibble of the signed ROM noise. Preserve the legacy 4b path exactly.
+    wire [4:0] y4_threshold = {1'b0,vin[7:4]} + {1'b0,~bn_data[7],bn_data[6:4]};
+    always @(posedge clk) begin
+        vout_1b <= INPUT_IS_Y4 ? y4_threshold[4] : c_1b[7];
+        vout_4b <= c_4b[7:4];
+    end
 
 endmodule
 `default_nettype wire

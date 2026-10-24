@@ -55,6 +55,8 @@ module pixel_processing (
 
 	localparam AUTOLUT_HOLDOFF_FRAMES = 6'd62;
 
+	wire [3:0] pixel_prev = proc_bi[3:0];
+
 	wire [5:0] fastg_g2w_frames =
 		(pixel_prev == 4'd0) ? 6'd9 : // Black to white
 		(pixel_prev == 4'd1) ? 6'd9 :
@@ -149,7 +151,6 @@ module pixel_processing (
 	// that the unpacker has just reconstructed from the same register.
 	wire [1:0] pixel_stage = proc_bi[11:10];
 	wire [5:0] pixel_framecnt = proc_bi[9:4];
-	wire [3:0] pixel_prev = proc_bi[3:0];
 	wire [1:0] pixel_mindrv = proc_bi[3:2];
 	wire [5:0] pixel_framecnt_dec = pixel_framecnt - 1;
 	wire [1:0] pixel_mindrv_dec = (pixel_mindrv != 2'd0) ? (pixel_mindrv - 2'd1) : 2'd0;

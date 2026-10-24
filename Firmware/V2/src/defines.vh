@@ -89,7 +89,8 @@
 // 32 startup frames: 14 black, 2 no-drive, 14 white, 2 no-drive.
 // CLEAR_FRAMES is the final zero-based frame index.
 `define CLEAR_FRAMES        10'd31
-`define LUT_FRAMES          6'd48
+// Actual phase count, 1..64. Runtime register 0x61 overrides this after upload.
+`define LUT_FRAMES          7'd48
 
 // === Default startup mode ===
 // 8: mono, A: mono + blue noise, B: fast grey, C: auto LUT.

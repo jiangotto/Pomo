@@ -14,14 +14,18 @@
 // A copy of CERN-OHL-P v2 is provided in LICENSE-CERN-OHL-P.
 //
 // Modified by Yuhan Jiang on 2025-2026:
-//   - Adapted for Gowin GW1NSR-4C FPGA platform (Gowin_pROM_LUT16 IP)
-//   - Replaced Xilinx dual-port BRAM with single read port
-//   - Removed write port (LUT pre-initialized in IP config)
+//   - Adapted for Gowin GW1NSR-4C FPGA platform (Gowin_SDPB_LUT16 IP)
+//   - Preserved one-cycle read latency and added an independent write port
+//   - Runtime HS upload uses the MIPI write clock and a separate read port
 //   - Simplified interface for EPD driver use
 
 `timescale 1ns / 1ps
 
 module wvfmlut(
+	input  wire        wr_clk,
+	input  wire        wr_en,
+	input  wire [11:0] wr_addr,
+	input  wire [7:0]  wr_data,
 	input  wire        clk,
 	input  wire        rst,
 	input  wire        en,
@@ -37,13 +41,18 @@ module wvfmlut(
 			bsel <= addr[1:0];
 	end
 
-	Gowin_pROM_LUT16 bram_rom0(
-		.dout  (bram_dout),
-		.clk   (clk),
-		.oce   (1'b1),
-		.ce    (en),
-		.reset (rst),
-		.ad    (addr[13:2])
+	Gowin_SDPB_LUT16 bram_rom0 (
+		.dout   (bram_dout),
+		.clka   (wr_clk),
+		.cea    (wr_en),
+		.reseta (1'b0),
+		.ada    (wr_addr),
+		.din    (wr_data),
+		.clkb   (clk),
+		.ceb    (en),
+		.resetb (rst),
+		.oce    (1'b1),
+		.adb    (addr[13:2])
 	);
 
 	assign dout =
