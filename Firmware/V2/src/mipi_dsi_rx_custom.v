@@ -165,26 +165,70 @@ module mipi_dsi_rx_custom #(
 			reg [3:0] available,take,crc_take;
 			reg [15:0] crc_next;
 			reg header_good;
+            // Payload_remaining already counts payload bytes. Retain
+            // only the one/two trailing CRC bytes separately.
+            reg [1:0] crc_tail_remaining;
+            wire crc_finishing = state == ST_CRC ||
+                (state == ST_PAYLOAD && payload_remaining <= BYTES-2);
+            wire [3:0] word_crc_count = state == ST_CRC ? {2'd0,crc_tail_remaining} :
+                (payload_remaining <= BYTES-2 ? {1'b0,payload_remaining[2:0]}+4'd2 : BYTES);
+
+            // Run one fixed-width CRC network. At a header, prepend zero
+            // bytes and undo their effect in the initial seed. At a footer,
+            // append zeros: a valid CRC residue stays zero, and a nonzero
+            // residue cannot become zero under this invertible transform.
+            wire crc_at_header=state==ST_HEADER;
+            wire [31:0] header_word={8'd0,header_prefix}|(ordered_word<<(header_count*8));
+            wire [31:0] header_tail=ordered_word>>((4-header_count)*8);
+            wire [3:0] header_available=BYTES+header_count-4;
+            wire [3:0] header_crc_count=({1'b0,header_word[23:8]}+17'd2<header_available)
+                ?header_word[11:8]+4'd2:header_available;
+            wire [31:0] header_crc_word=header_tail<<((BYTES-header_crc_count)*8);
+            reg [15:0] header_seed;
+            always @* begin
+                if(LANES==1) case(header_crc_count)
+                    0:header_seed=16'hf321;
+                    1:header_seed=16'h3078;
+                    default:header_seed=16'hffff;
+                endcase
+                else if(LANES==2) case(header_crc_count)
+                    0:header_seed=16'hec2a;
+                    1:header_seed=16'h8eb4;
+                    2:header_seed=16'hf321;
+                    3:header_seed=16'h3078;
+                    default:header_seed=16'hffff;
+                endcase
+                else header_seed=16'hffff;
+            end
+            wire [15:0] crc_chain[0:BYTES];
+            assign crc_chain[0]=crc_at_header?header_seed:crc_reg;
+            for(genvar crc_byte_index=0;crc_byte_index<BYTES;crc_byte_index=crc_byte_index+1)begin:g_crc_fixed
+                wire [7:0] b=crc_at_header?header_crc_word[crc_byte_index*8+:8]:
+                    (crc_byte_index<word_crc_count?ordered_word[crc_byte_index*8+:8]:8'd0);
+                assign crc_chain[crc_byte_index+1]=crc16_byte(crc_chain[crc_byte_index],b);
+            end
+            wire [15:0] fixed_crc=crc_chain[BYTES];
+
 			always @(posedge clk_word or negedge reset_n) begin
 				if(!reset_n || !ready)begin
 					state<=ST_SYNC;header_count<=0;header_prefix<=0;payload_remaining<=0;
 					sp_en<=0;lp_en<=0;lp_av_en<=0;ecc_ok<=0;ecc<=0;wc<=0;vc<=0;dt<=0;sp_wc<=0;sp_dt<=0;
 					payload<=0;payload_dv<=0;packet_is_ref<=0;
-					crc_reg<=16'hffff;crc_bytes_remaining<=0;crc_header_ok<=0;
+					crc_reg<=16'hffff;crc_tail_remaining<=0;crc_header_ok<=0;
 					long_packet_done<=0;payload_crc_ok<=0;
 				end else begin
 					sp_en<=0;lp_en<=0;lp_av_en<=0;ecc_ok<=0;payload<=0;payload_dv<=0;
 					long_packet_done<=0;payload_crc_ok<=0;
-					// Keep the original independent CRC budget, including both CRC
-					// bytes. Also drain it when CRC checking is disabled.
-					if(crc_bytes_remaining!=0)begin
-						crc_take=(crc_bytes_remaining>=BYTES)?BYTES:crc_bytes_remaining[3:0];
-						crc_next=(CHECK_CRC!=0)?crc16_bytes(crc_reg,{32'd0,ordered_word},crc_take):crc_reg;
-						crc_reg<=crc_next;crc_bytes_remaining<=crc_bytes_remaining-crc_take;
-						if(crc_bytes_remaining<=BYTES)begin
-							long_packet_done<=1;payload_crc_ok<=crc_header_ok&&((CHECK_CRC==0)||(crc_next==0));
-						end
-					end
+                    if(state==ST_PAYLOAD || state==ST_CRC)begin
+                        crc_take=word_crc_count;
+                        crc_next=(CHECK_CRC!=0)?fixed_crc:crc_reg;
+                        crc_reg<=crc_next;
+                        if(crc_finishing)begin
+                            crc_tail_remaining<=0;
+                            long_packet_done<=1;
+                            payload_crc_ok<=crc_header_ok&&((CHECK_CRC==0)||(crc_next==0));
+                        end
+                    end
 					case(state)
 					 ST_SYNC,ST_HOLD:begin
 						if(sync_first)begin header_prefix<=ordered_word>>(LANES*8);header_count<=LANES;state<=ST_HEADER;end
@@ -206,9 +250,9 @@ module mipi_dsi_rx_custom #(
 								take=(completed_header[23:8]<available)?completed_header[11:8]:available;
 								if((completed_header[5:0]==ref_dt)||(ACCEPT_GENERIC_LONG && completed_header[5:0]==6'h29))begin payload<=after_header;payload_dv<=valid_mask8(take);end
 								crc_take=({1'b0,completed_header[23:8]}+17'd2<available)?completed_header[11:8]+2:available;
-								crc_next=(CHECK_CRC!=0)?crc16_bytes(16'hffff,{32'd0,after_header},crc_take):16'hffff;
+								crc_next=(CHECK_CRC!=0)?fixed_crc:16'hffff;
 								crc_reg<=crc_next;
-								crc_bytes_remaining<={1'b0,completed_header[23:8]}+17'd2-crc_take;
+								crc_tail_remaining<=completed_header[9:8]+2-crc_take;
 								payload_remaining<=completed_header[23:8]-take;
 								if(completed_header[23:8]>take)state<=ST_PAYLOAD;
 								else if({1'b0,completed_header[23:8]}+17'd2>available)state<=ST_CRC;
@@ -224,17 +268,19 @@ module mipi_dsi_rx_custom #(
 						if(packet_is_ref)begin payload<=ordered_word;payload_dv<=valid_mask8(take);end
 						payload_remaining<=payload_remaining-take;
 						if(payload_remaining<=BYTES)begin
-							if(payload_remaining+17'd2<=BYTES)begin
-								header_prefix<=ordered_word>>((payload_remaining+2)*8);
+							if(payload_remaining<=BYTES-2)begin
+								header_prefix<=ordered_word>>(({1'b0,payload_remaining[1:0]}+3'd2)*8);
 								header_count<=BYTES-payload_remaining-2;state<=ST_HEADER;
-							end else state<=ST_CRC;
+							end else begin
+                                crc_tail_remaining<=payload_remaining[1:0]+2-BYTES;
+                                state<=ST_CRC;
+                            end
 						end
 					 end
-					 ST_CRC:begin
-						if(crc_bytes_remaining<=BYTES)begin
-							header_prefix<=ordered_word>>(crc_bytes_remaining*8);header_count<=BYTES-crc_bytes_remaining;state<=ST_HEADER;
-						end
-					 end
+                     ST_CRC:begin
+                        header_prefix<=ordered_word>>(crc_tail_remaining*8);
+                        header_count<=BYTES-crc_tail_remaining;state<=ST_HEADER;
+                     end
 					 default:state<=ST_SYNC;
 					endcase
 				end

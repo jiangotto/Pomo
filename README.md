@@ -198,7 +198,9 @@ The power request defaults to ON, but in the normal MIPI build the physical pane
 
 ### Runtime waveform upload
 
-The default two-lane V2 build accepts MI uploads through MIPI Generic Long Write (`0x29`), with short-packet controls and an actual phase count of 1–64. Keep multiple MI files on the host and upload the selected file into the existing two waveform RAM blocks. Upload suspends panel driving; a successful commit restarts panel initialization, while a failed upload requires a complete retry. See the [LUT upload protocol and tools](Firmware/V2/scripts/LUT_UPLOAD.md) (Chinese). The waveform is volatile and returns to the bitstream default after power cycling.
+The default two-lane V2 build accepts MI uploads through MIPI Generic Long Write (`0x29`), with short-packet controls and an actual phase count of 1–64. Keep multiple MI files on the host and upload the selected file into the existing two waveform RAM blocks. Upload suspends panel driving; a successful commit restarts panel initialization, while a failed upload requires a complete retry. See the [LUT upload protocol and tools](Firmware/V2/scripts/docs/LUT_UPLOAD.md) (Chinese). The waveform is volatile and returns to the bitstream default after power cycling.
+
+The [MI waveform editor](Firmware/V2/scripts/waveform_editor/index.html) opens, creates, edits and saves MI files, and exports RK3506 LP startup initialization DTS. It displays all 256 transitions across all 64 stored frames. See the [editor guide](Firmware/V2/scripts/docs/WAVEFORM_EDITOR.md) and the reorganized [scripts directory](Firmware/V2/scripts/README.md).
 
 ### Determining the MIPI scan timing
 

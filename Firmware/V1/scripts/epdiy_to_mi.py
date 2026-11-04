@@ -14,7 +14,7 @@ Pomo/caster format:
   BRAM: 4096 x 8-bit
   address = {fseq[5:0], target[3:0], source[3:2]}
   within byte: source[1:0]=0→bits[1:0], 1→bits[3:2], 2→bits[5:4], 3→bits[7:6]
-  2-bit: 00=NO_DRIVE, 01=DRIVE_BLACK, 10=DRIVE_WHITE
+  2-bit: 00=COMMON_VOLTAGE, 01=DRIVE_BLACK, 10=DRIVE_WHITE, 11=HIGH_Z
 
 Usage:
   python epdiy_to_mi.py <input_dir_or_file> [-o output_dir] [-r range_index]
@@ -27,9 +27,9 @@ import sys
 from pathlib import Path
 
 # epdiy 2-bit value → caster 2-bit value
-# epdiy: 0=NO_DRIVE, 1=DRIVE_BLACK, 2=DRIVE_WHITE, 3=NO_DRIVE/unused
-# caster: 0=NO_DRIVE, 1=DRIVE_BLACK, 2=DRIVE_WHITE
-EPDIY_TO_CASTER = {0: 0, 1: 1, 2: 2, 3: 0}
+# Preserve voltage selection: 0=common, 1=negative, 2=positive, 3=Hi-Z.
+# Only the packing order changes; Hi-Z must never be normalized to common.
+EPDIY_TO_CASTER = {0: 0, 1: 1, 2: 2, 3: 3}
 
 # Mode ID → display name
 MODE_DISPLAY = {
@@ -58,7 +58,7 @@ MODE_FILENAME = {
 }
 
 BRAM_DEPTH = 4096
-DRIVE_NAMES = {0: "--", 1: "BK", 2: "WT", 3: "??"}
+DRIVE_NAMES = {0: "COM", 1: "BK", 2: "WT", 3: "HZ"}
 
 
 def parse_c_header(filepath):
@@ -183,17 +183,21 @@ def convert_to_caster(data, num_phases):
 
 
 def convert_combined_wb(black_data, black_phases, white_data, white_phases):
-    """Merge BLACK_TO_GL16 and WHITE_TO_GL16 into one BRAM via OR.
+    """Select source=0 from BLACK and source=15 from WHITE, preserving codes.
 
-    BLACK data occupies source=0 (byte[0] bits[7:6]).
-    WHITE data occupies source=15 (byte[3] bits[1:0]).
-    No overlap — safe to OR.
+    Bitwise OR is invalid when an unused source contains Hi-Z (11): it
+    overwrites the other table's voltage selection. Other sources remain 00.
     """
     black_bram = convert_to_caster(black_data, black_phases)
     white_bram = convert_to_caster(white_data, white_phases)
     bram = bytearray(BRAM_DEPTH)
-    for i in range(BRAM_DEPTH):
-        bram[i] = black_bram[i] | white_bram[i]
+    for p in range(max(black_phases, white_phases)):
+        for t in range(16):
+            address = (p << 6) | (t << 2)
+            if p < black_phases:
+                bram[address] = black_bram[address] & 0x03
+            if p < white_phases:
+                bram[address + 3] = white_bram[address + 3] & 0xC0
     return bram
 
 

@@ -9,7 +9,9 @@ create_clock -name mipi_pixel_clk -period 25.000 -waveform {0 12.500} [get_pins 
 # HyperRAM PLL is 165 MHz; constrain its fabric side at 166 MHz.
 create_clock -name memory_clk -period 6.024 -waveform {0 3.012} [get_nets {u_fb_hpram/memory_clk}]
 create_generated_clock -name hpram_clk -source [get_nets {u_fb_hpram/memory_clk}] -master_clock memory_clk -divide_by 2 [get_nets {u_fb_hpram/hpram_clk}]
-set_clock_groups -asynchronous -group [get_clocks {sys_clk}] -group [get_clocks {memory_clk hpram_clk}] -group [get_clocks {mipi_hs_clk mipi_byte_clk}] -group [get_clocks {mipi_pixel_clk}]
+# LP recovered clock: Mark/Space >=25 ns. Independent of HS clocks.
+create_clock -name lp_bit_clk -period 50.000 -waveform {0 25.000} [get_nets {u_vin_mipi/u_lpdt_rx/lp_bit_clk}]
+set_clock_groups -asynchronous -group [get_clocks {lp_bit_clk}] -group [get_clocks {sys_clk}] -group [get_clocks {memory_clk hpram_clk}] -group [get_clocks {mipi_hs_clk mipi_byte_clk}] -group [get_clocks {mipi_pixel_clk}]
 
 # DHCEN's CE changes only at HS burst start/stop, not on every HS bit.
 set_false_path -to [get_pins {u_vin_mipi/u_mipi_rx_custom/u_hs_clock_enable/CE}]

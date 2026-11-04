@@ -1,38 +1,91 @@
 // Copyright Yuhan Jiang 2026
-//
-// This source describes Open Hardware and is licensed under the CERN-OHL-S v2.
+// SPDX-License-Identifier: CERN-OHL-S-2.0
+`timescale 1ns/1ps
 
-`timescale 1ns / 1ps
-
-// Receive DSI short-packet headers sent in D-PHY LPDT on data lane 0.
-// This is a passive tap on the PHY's LP line-state outputs; the HS data and
-// ready pipelines are not involved. clk must remain available before HS starts.
+// LPDT receiver. Keep the board-verified self-clocked bit frontend. Complete
+// bytes cross to sys_clk. Short commands reach the register backend. Generic
+// long packets expose raw bytes and CRC status; they never write the LUT.
 module mipi_lpdt_rx (
-	input  wire        clk,
-	input  wire        rst_n,
-	input  wire [1:0]  lp_data0,
-	output reg         sp_en,
-	output reg  [5:0]  dt,
-	output reg  [15:0] wc
+    input wire clk, rst_n,
+    input wire [1:0] lp_data0,
+    output reg sp_en,
+    output reg [5:0] dt,
+    output reg [15:0] wc,
+    output reg event_valid,
+    output reg [2:0] event_type,
+    output reg [7:0] event_data,
+    output reg [15:0] long_length
 );
-	localparam [2:0] STOP       = 3'd0,
-	                 ESC_10     = 3'd1,
-	                 ESC_00     = 3'd2,
-	                 ESC_01     = 3'd3,
-	                 MARK       = 3'd4,
-	                 SPACE      = 3'd5;
+    // Mark (01/10) raises the recovered clock; Space (00) lowers it.
+    // Capture Mark polarity on the rising edge, then consume it on the
+    // falling edge, when the polarity register has a full half-cycle to settle.
+    // Stop (11) also lowers XOR, but asynchronously resets the bit decoder.
+    // Mailbox writes use the opposite edge and registered pending flags.
+    wire lp_bit_clk;
+    BUFG u_lp_bit_clock (.I(lp_data0[1]^lp_data0[0]), .O(lp_bit_clk));
+    wire burst_rst_n = rst_n && (lp_data0 != 2'b11);
+    reg mark_bit;
+    always @(posedge lp_bit_clk) mark_bit<=lp_data0[1];
 
-	// LP11 -> LP10 -> LP00 -> LP01 -> LP00 enters Escape mode. Each
-	// subsequent bit is a Mark (LP01=0, LP10=1) followed by Space (LP00).
-	// The first byte is the LPDT escape command, 0x87, transmitted LSB first.
-	(* ASYNC_REG = "TRUE" *) reg [1:0] lp_sync0, lp_sync1;
-	reg [1:0] lp_prev;
-	reg [2:0] state;
-	reg       escape_command;
-	reg [2:0] bit_count;
-	reg [7:0] shift_byte;
-	reg [1:0] header_count;
-	reg [23:0] header;
+    localparam [1:0] ENTRY=0, COMMAND=1, DATA=2, IGNORE_BITS=3;
+    reg [1:0] bit_state;
+    reg [2:0] bit_count;
+    reg [7:0] shift_byte;
+    reg pending_entry, pending_data;
+    wire [7:0] completed_byte = {mark_bit,shift_byte[7:1]};
+    // Ignore the first LP10 entry Mark. The LP01 entry Mark begins command
+    // reception, well after the asynchronous Stop reset has been released.
+    always @(negedge lp_bit_clk or negedge burst_rst_n) begin
+        if(!burst_rst_n) begin
+            bit_state<=ENTRY; bit_count<=0;
+            pending_entry<=0; pending_data<=0;
+        end else begin
+            pending_entry<=0; pending_data<=0;
+            case(bit_state)
+                ENTRY: if(!mark_bit) begin bit_state<=COMMAND; bit_count<=0; end
+                COMMAND,DATA: begin
+                    shift_byte<=completed_byte;
+                    bit_count<=bit_count+1'b1;
+                    if(bit_count==7) begin
+                        if(bit_state==COMMAND) begin
+                            bit_state <= completed_byte==8'h87 ? DATA : IGNORE_BITS;
+                            pending_entry <= completed_byte==8'h87;
+                        end else pending_data<=1;
+                    end
+                end
+                default: ;
+            endcase
+        end
+    end
+
+    // A complete byte is held across the CDC until the next byte (at least
+    // 400 ns at 25 ns Mark/Space). A successful LPDT command emits an entry
+    // marker before any DSI header bytes. No physical-exit event can overwrite
+    // the last byte; an unfinished packet is rejected at the next entry.
+    reg [8:0] rx_mailbox;
+    reg rx_toggle;
+    // Deliver a completed byte on the NEXT Mark edge. Both the pending
+    // flags and byte data were registered at Space, half a cycle earlier.
+    // A physical exit Mark delivers the preceding complete byte; an incomplete
+    // byte has no pending flag and Stop clears it. No raw LP level gates this
+    // clock edge, avoiding a clock-versus-enable race after synthesis.
+    always @(posedge lp_bit_clk or negedge rst_n) begin
+        if(!rst_n) rx_toggle<=0;
+        else if(pending_entry || pending_data) begin
+            rx_mailbox<=pending_entry ? 9'h100 : {1'b0,shift_byte};
+            rx_toggle<=!rx_toggle;
+        end
+    end
+    (* ASYNC_REG="TRUE" *) reg [1:0] rx_toggle_sync;
+    reg rx_seen;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin rx_toggle_sync<=0; rx_seen<=0; end
+        else begin rx_toggle_sync<={rx_toggle_sync[0],rx_toggle}; rx_seen<=rx_toggle_sync[1]; end
+    end
+    wire rx_event = rx_toggle_sync[1] != rx_seen;
+    wire rx_entry = rx_event && rx_mailbox[8];
+    wire rx_byte_valid = rx_event && !rx_mailbox[8];
+    wire [7:0] rx_byte = rx_mailbox[7:0];
 
 	function [7:0] header_ecc;
 		input [23:0] d;
@@ -47,86 +100,86 @@ module mipi_lpdt_rx (
 		end
 	endfunction
 
-	always @(posedge clk or negedge rst_n) begin
-		if (!rst_n) begin
-			lp_sync0       <= 2'b11;
-			lp_sync1       <= 2'b11;
-			lp_prev        <= 2'b11;
-			state          <= STOP;
-			escape_command <= 1'b0;
-			bit_count      <= 3'd0;
-			shift_byte     <= 8'd0;
-			header_count   <= 2'd0;
-			header         <= 24'd0;
-			sp_en          <= 1'b0;
-			dt             <= 6'd0;
-			wc             <= 16'd0;
-		end else begin
-			lp_sync0 <= lp_data0;
-			lp_sync1 <= lp_sync0;
-			lp_prev  <= lp_sync1;
-			sp_en    <= 1'b0;
-
-			// LPDT is self-clocked: consume a symbol only when the synchronized
-			// LP state changes. LP00 may be held indefinitely between bits.
-			if (lp_sync1 != lp_prev) begin
-				if (lp_sync1 == 2'b11) begin
-					state <= STOP;
-				end else begin
-					case (state)
-						STOP: begin
-							if (lp_prev == 2'b11 && lp_sync1 == 2'b10)
-								state <= ESC_10;
-						end
-						ESC_10: state <= (lp_sync1 == 2'b00) ? ESC_00 : STOP;
-						ESC_00: state <= (lp_sync1 == 2'b01) ? ESC_01 : STOP;
-						ESC_01: begin
-							if (lp_sync1 == 2'b00) begin
-								state          <= MARK;
-								escape_command <= 1'b1;
-								bit_count      <= 3'd0;
-								header_count   <= 2'd0;
-							end else state <= STOP;
-						end
-						MARK: begin
-							if (lp_sync1 == 2'b01 || lp_sync1 == 2'b10) begin
-								shift_byte <= {lp_sync1 == 2'b10, shift_byte[7:1]};
-								state <= SPACE;
-							end else state <= STOP;
-						end
-						SPACE: begin
-							if (lp_sync1 == 2'b00) begin
-								state <= MARK;
-								bit_count <= bit_count + 1'b1;
-								if (bit_count == 3'd7) begin
-									if (escape_command) begin
-										if (shift_byte == 8'h87)
-											escape_command <= 1'b0;
-										else state <= STOP;
-									end else if (header_count == 2'd3) begin
-										// Only short packets have a four-byte wire image.
-										// Ignore other DTs instead of treating long-packet
-										// payload bytes as additional command headers.
-										if (header[5:0] == 6'h23 &&
-										    shift_byte == header_ecc(header)) begin
-											dt <= header[5:0];
-											wc <= header[23:8];
-											sp_en <= 1'b1;
-											header_count <= 2'd0;
-										end else begin
-											state <= STOP;
-										end
-									end else begin
-										header <= {shift_byte, header[23:8]};
-										header_count <= header_count + 1'b1;
-									end
-								end
-							end else state <= STOP;
-						end
-						default: state <= STOP;
-					endcase
-				end
-			end
-		end
-	end
+    localparam [2:0] HEADER=0, BODY=1, CRC_LO=2, CRC_HI=3, IGNORE=4;
+    reg [2:0] packet_phase;
+    reg [1:0] header_count;
+    reg [23:0] header;
+    reg [15:0] payload_remaining;
+    reg [15:0] crc;
+    // One LP byte takes at least 400 ns, over ten 27 MHz cycles. Fold the
+    // CRC over eight system cycles instead of a large parallel XOR network.
+    reg [6:0] crc_pending;
+    reg [2:0] crc_bits_left;
+    wire crc_first_bit = rx_byte_valid && packet_phase==BODY;
+    wire crc_input_bit = crc_first_bit ? rx_byte[0] : crc_pending[0];
+    wire [15:0] crc_shift = (crc>>1)^((crc[0]^crc_input_bit)?16'h8408:16'h0000);
+    wire crc_finished = rx_byte_valid && packet_phase==CRC_HI;
+    // The CRC is unused while parsing a header. Reset at entry or after the
+    // preceding footer, independently of the header/ECC decode muxes.
+    always @(posedge clk or negedge rst_n) begin
+        if(!rst_n) begin crc<=16'hffff; crc_bits_left<=0; end
+        else if(rx_entry || crc_finished) begin crc<=16'hffff; crc_bits_left<=0; end
+        else begin
+            if(crc_first_bit || crc_bits_left!=0) crc<=crc_shift;
+            if(crc_first_bit) crc_bits_left<=7;
+            else if(crc_bits_left!=0) crc_bits_left<=crc_bits_left-1'b1;
+        end
+    end
+    // Idle shifts are unobserved; avoid another clock-enable/reset domain.
+    always @(posedge clk)
+        crc_pending<=crc_first_bit ? rx_byte[7:1] : crc_pending>>1;
+    reg packet_bad;
+    // Generic long-packet events: 4=start (long_length is valid), 5=raw
+    // payload byte, 6=done (event_data[0] is CRC validity), 2=receive error.
+    // Payload arrives before CRC validation; consumers must wait for done.
+    // Short packets do not emit long-packet events or LUT commands.
+    // Data registers are written before their valid pulse; they need no reset.
+    always @(posedge clk or negedge rst_n) begin
+        if(!rst_n) begin
+            packet_phase<=HEADER; header_count<=0;
+            sp_en<=0; event_valid<=0; dt<=0; wc<=0;
+        end else begin
+            sp_en<=0; event_valid<=0;
+            if(rx_entry) begin
+                if(packet_phase==BODY || packet_phase==CRC_LO || packet_phase==CRC_HI) begin
+                    event_valid<=1; event_type<=2; event_data<=0;
+                end
+                packet_phase<=HEADER; header_count<=0;
+            end else begin
+                if(rx_byte_valid) case(packet_phase)
+                    HEADER: begin
+                        header_count<=header_count+1'b1;
+                        if(header_count!=3) header<={rx_byte,header[23:8]};
+                        else if(rx_byte!=header_ecc(header)) begin
+                            event_valid<=1; event_type<=2; event_data<=0; packet_phase<=IGNORE;
+                        end else if(header[5:0]==6'h23) begin
+                            sp_en<=1; dt<=header[5:0]; wc<=header[23:8];
+                        end else if(header[5:0]==6'h29) begin
+                            if(header[23:8]==0) begin
+                                event_valid<=1; event_type<=2; event_data<=0; packet_phase<=IGNORE;
+                            end else begin
+                                event_valid<=1; event_type<=4; event_data<=0; long_length<=header[23:8];
+                                packet_phase<=BODY; payload_remaining<=header[23:8]; packet_bad<=0;
+                            end
+                        end else packet_phase<=IGNORE;
+                    end
+                    BODY: begin
+                        if(crc_bits_left!=0) packet_bad<=1;
+                        payload_remaining<=payload_remaining-1'b1;
+                        event_data<=rx_byte;
+                        event_valid<=1; event_type<=5;
+                        if(payload_remaining==1) packet_phase<=CRC_LO;
+                    end
+                    CRC_LO: begin
+                        packet_bad<=packet_bad || crc_bits_left!=0 || rx_byte!=crc[7:0]; packet_phase<=CRC_HI;
+                    end
+                    CRC_HI: begin
+                        event_valid<=1; event_type<=6;
+                        event_data<={7'd0,!packet_bad && rx_byte==crc[15:8]}; packet_phase<=HEADER;
+                    end
+                    default: ;
+                endcase
+            end
+        end
+    end
 endmodule

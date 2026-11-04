@@ -29,23 +29,20 @@ module fb_state_packer (
 	reg [11:0] wr_state_a;
 	reg [7:0]  wr_state_b_hi;
 	reg [3:0]  wr_state_c_hi;
-	always @(posedge pixel_wr_clk or negedge rst_n) begin
-		if (!rst_n) begin
-			wr_phase      <= 2'd0;
-			wr_state_a    <= 12'd0;
-			wr_state_b_hi <= 8'd0;
-			wr_state_c_hi <= 4'd0;
-		end else if (!pixel_wr_de) begin
-			wr_phase <= 2'd0;
-		end else begin
-			case (wr_phase)
+	// Each fragment is captured before its phase can assert packed_wr_de.
+	// Reset only the phase; data storage does not need a reset tree.
+	always @(posedge pixel_wr_clk) begin
+		if (pixel_wr_de) case (wr_phase)
 			2'd0: wr_state_a    <= pixel_wr_data[11:0];
 			2'd1: wr_state_b_hi <= pixel_wr_data[11:4];
 			2'd2: wr_state_c_hi <= pixel_wr_data[11:8];
 			default: ;
-			endcase
-			wr_phase <= wr_phase + 1'b1;
-		end
+		endcase
+	end
+	always @(posedge pixel_wr_clk or negedge rst_n) begin
+		if (!rst_n) wr_phase <= 2'd0;
+		else if (!pixel_wr_de) wr_phase <= 2'd0;
+		else wr_phase <= wr_phase + 1'b1;
 	end
 
 	assign packed_wr_de = pixel_wr_de && (wr_phase != 2'd0);
@@ -79,9 +76,6 @@ module fb_state_packer (
 	always @(posedge pixel_rd_clk or negedge rst_n) begin
 		if (!rst_n) begin
 			rd_response_phase <= 2'd0;
-			rd_state_b_low    <= 4'd0;
-			rd_state_c_low    <= 8'd0;
-			rd_state_d        <= 12'd0;
 			rd_state_d_valid  <= 1'b0;
 			pixel_rd_de_d     <= 1'b0;
 		end else begin
@@ -92,22 +86,16 @@ module fb_state_packer (
 			// a response truncated by a clock/rate change cannot rotate all later
 			// 12-bit states.  This is a protocol boundary, not a fixed delay.
 			rd_response_phase <= 2'd0;
-			rd_state_b_low    <= 4'd0;
-			rd_state_c_low    <= 8'd0;
-			rd_state_d        <= 12'd0;
 			rd_state_d_valid  <= 1'b0;
 			end else if (packed_rd_den) begin
 			case (rd_response_phase)
 			2'd0: begin
-				rd_state_b_low <= packed_rd_data[15:12];
 				rd_response_phase <= 2'd1;
 			end
 			2'd1: begin
-				rd_state_c_low <= packed_rd_data[15:8];
 				rd_response_phase <= 2'd2;
 			end
 			default: begin
-				rd_state_d <= packed_rd_data[15:4];
 				rd_state_d_valid <= 1'b1;
 				rd_response_phase <= 2'd0;
 			end
@@ -116,6 +104,19 @@ module fb_state_packer (
 				rd_state_d_valid <= 1'b0;
 			end
 		end
+	end
+
+	// Preserve row re-alignment; only the asynchronous data reset is removed.
+	always @(posedge pixel_rd_clk) begin
+		if (pixel_rd_de && !pixel_rd_de_d) begin
+			rd_state_b_low <= 4'd0;
+			rd_state_c_low <= 8'd0;
+			rd_state_d <= 12'd0;
+		end else if (packed_rd_den) case (rd_response_phase)
+			2'd0: rd_state_b_low <= packed_rd_data[15:12];
+			2'd1: rd_state_c_low <= packed_rd_data[15:8];
+			default: rd_state_d <= packed_rd_data[15:4];
+		endcase
 	end
 
 	assign pixel_rd_den = packed_rd_den || rd_state_d_valid;
