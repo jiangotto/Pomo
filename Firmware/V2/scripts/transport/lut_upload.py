@@ -57,7 +57,7 @@ def main():
     parser.add_argument("--packet-delay-ms", type=int, default=1, help="delay after each data packet")
     parser.add_argument("--chunk-bytes", type=int, default=16, help="1..16 MI bytes, each encoded as D,D,D,D")
     parser.add_argument("--format", choices=("dts", "binary"), default="dts")
-    parser.add_argument("--select-autolut", action="store_true", help="append register 50=0C")
+    parser.add_argument("--select-autolut", action="store_true", help="select AUTO LUT as part of the final COMMIT (63=0C)")
     parser.add_argument("-o", "--output", type=Path, required=True)
     args = parser.parse_args()
     try:
@@ -66,7 +66,7 @@ def main():
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
     if args.select_autolut:
-        packets.append(bytes((0x23, 10, 2, 0x50, 0x0C)))
+        packets[-1] = bytes((0x23, packets[-1][1], 2, 0x63, 0x0C))
     if args.format == "binary":
         args.output.write_bytes(b"".join(packets))
     else:

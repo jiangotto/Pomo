@@ -39,6 +39,7 @@ module mipi_dphy_rx_custom #(
 	input  wire                    hs_en,
 	input  wire                    clk_term_en,
 	input  wire                    data_term_en,
+	input  wire                    retrain_request,
 	input  wire                    train_packet_done,
 	input  wire                    train_packet_good,
 
@@ -206,6 +207,7 @@ module mipi_dphy_rx_custom #(
 				.FALLBACK2(IO_DELAY2), .FALLBACK3(IO_DELAY3)
 			) u_trainer (
 				.reset_n(reset_n), .clk_word(clk_word), .hs_en(hs_en),
+				.retrain_request(retrain_request),
 				.link_ready(all_locked),
 				.packet_done(train_packet_done),
 				.packet_good(train_packet_good),
@@ -522,6 +524,7 @@ module mipi_iodelay_packet_trainer_custom #(
 	input  wire                    clk_word,
 	input  wire                    hs_en,
 	input  wire                    link_ready,
+	input  wire                    retrain_request,
 	input  wire                    packet_done,
 	input  wire                    packet_good,
 	output reg                     delay_dynamic,
@@ -563,6 +566,7 @@ module mipi_iodelay_packet_trainer_custom #(
 	reg        in_run;
 	reg        best_valid;
 	reg        boot_locked;
+	reg        retrain_pending;
 
 	function [6:0] fallback_tap;
 		input [1:0] lane_number;
@@ -610,6 +614,7 @@ module mipi_iodelay_packet_trainer_custom #(
 			failed <= 0;
 			discard_burst <= 0;
 			boot_locked <= 0;
+			retrain_pending <= 0;
 		end else begin
 			if (!hs_en) discard_burst <= 0;
 			delay_value <= 0;
@@ -805,10 +810,35 @@ module mipi_iodelay_packet_trainer_custom #(
 					trained <= 1; failed <= 1; state <= S_DONE;
 				end
 
-				default: begin
-					trained <= 1'b1;
-					state <= S_DONE;
+				S_DONE: begin
+					if (retrain_request && !retrain_pending) begin
+						retrain_pending <= 1;
+						timeout_count <= 0;
+					end
+					if (retrain_pending) begin
+						if (!hs_en && !link_ready) begin
+							retrain_pending <= 0;
+							trained <= 0;
+							failed <= 0;
+							selected_lane <= 0;
+							current_tap <= FALLBACK0[6:0];
+							delay_dynamic <= 0;
+							boot_locked <= 0;
+							timeout_count <= 0;
+							packet_count <= 0;
+							in_run <= 0;
+							best_valid <= 0;
+							tap_error <= 0;
+							state <= S_BOOT_WAIT;
+						end else if (sample_timeout) begin
+							// Continuous HS: preserve the current sampling tap.
+							retrain_pending <= 0;
+						end else begin
+							timeout_count <= timeout_count + 1'b1;
+						end
+					end
 				end
+				default: state <= S_LOAD;
 			endcase
 		end
 	end

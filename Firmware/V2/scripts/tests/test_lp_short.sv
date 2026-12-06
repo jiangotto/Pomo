@@ -15,9 +15,9 @@ module test_lp_short;
         .sp_en(sp),.dt(dt),.wc(wc),.event_valid(),.event_type(),.event_data(),.long_length());
     // No forwarded byte clock during initialization.
     tcon_regs controls(.rst_n(rst_n),.sys_clk(clk),.byte_clk(1'b0),
-        .pixel_clk(pixel_clk),.pixel_rst_n(pixel_rst_n),
+        .pixel_clk(pixel_clk),.pixel_rst_n(pixel_rst_n),.mode_pixel_ready(pixel_rst_n),
         .sp_en(1'b0),.ecc_ok(1'b0),.dt(6'd0),.wc(16'd0),
-        .lp_sp_en(sp),.lp_dt(dt),.lp_wc(wc),
+        .lut_select_autolut(1'b0), .lp_sp_en(sp),.lp_dt(dt),.lp_wc(wc),
         .mode_write(mode_write),.mode_value(mode_value),
         .lut_command_valid(),.lut_command(),.lut_value(),.panel_power(),.reinit_request());
     always @(posedge clk) if(sp) commands=commands+1;

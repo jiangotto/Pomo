@@ -18,7 +18,9 @@ def main():
     out = repo / "tmp/lut_lp/sim"
     out.mkdir(parents=True, exist_ok=True)
     vin = (src / "vin_mipi.v").read_text(encoding="utf-8")
-    inline = vin[vin.index("    // LUT transport merge:"):vin.index("\n\treg o_sp_en_dl;")]
+    start = vin.index("        wire hs_start =")
+    end = vin.index("    end else begin : g_no_lut_upload", start)
+    inline = "assign v_lut_clk = clk_byte_out;\n" + vin[start:end]
     wrapper = """module lp_transport_under_test(
 input wire clk, clk_byte_out, rst_n,
 input wire lp_lut_valid, input wire [2:0] lp_lut_type, input wire [7:0] lp_lut_rx_data,

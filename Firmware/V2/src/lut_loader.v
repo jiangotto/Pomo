@@ -3,9 +3,9 @@
 `timescale 1ns/1ps
 `include "defines.vh"
 
-// System-clock LUT backend for HS runtime uploads. LP does not write LUT.
-// 23/60=A6 BEGIN, 23/61=N, 29 payloads, 23/63=00 COMMIT.
-// Frontends decode D,D,D,D groups into replicated single-byte beats.
+// Receiver word-clock LUT backend for HS runtime uploads. LP does not write LUT.
+// 23/60=A6 BEGIN, 23/61=N, 29 payloads, 23/63=00 COMMIT, 23/63=0C COMMIT and select AUTO LUT.
+// The frontend supplies one decoded MI byte on payload[7:0].
 module lut_loader (
     input wire clk, rst_n,
     input wire command_valid,
@@ -20,12 +20,17 @@ module lut_loader (
     output reg [11:0] write_address,
     output wire [7:0] write_data,
     output wire valid,
+    output wire commit_accepted,
+    output wire select_autolut,
     output reg [5:0] last_phase
 );
     reg loading, full, invalid, frames_set, packet_active;
     assign valid = !invalid;
-    wire data_valid = loading && (packet_active || packet_start) && payload_dv[0];
-    wire data_write = data_valid;
+    assign commit_accepted = command_valid && command == 2'd3 &&
+        loading && full && frames_set && !packet_active &&
+        (value == 0 || value == 8'h0C);
+    assign select_autolut = commit_accepted && value == 8'h0C;
+    wire data_write = loading && (packet_active || packet_start) && payload_dv[0];
     assign write_enable = data_write && !full;
     assign write_data = payload[7:0];
 
@@ -62,9 +67,8 @@ module lut_loader (
                 end
                 2'd2: if (loading) loading <= 0; // Old 62/byte upload is retired.
                 2'd3: if (loading) begin
-                    if (full && frames_set && !packet_active && value == 0) begin
-                        invalid <= 0; loading <= 0;
-                    end else loading <= 0;
+                    if (commit_accepted) invalid <= 0;
+                    loading <= 0;
                 end
             endcase
         end

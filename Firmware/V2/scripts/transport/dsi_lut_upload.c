@@ -128,7 +128,8 @@ static int load_file(const char *name) {
         goto invalid;
     end = count;
     if (short_is(&records[end-1], 0x50, 0x0c)) --end;
-    if (!short_is(&records[end-1], 0x63, 0)) goto invalid;
+    if (!short_is(&records[end-1], 0x63, 0) &&
+        !short_is(&records[end-1], 0x63, 0x0c)) goto invalid;
     for (i = 2; i < end-1; ++i) {
         if (records[i].dt != 0x29 || records[i].length < 4 ||
             records[i].length > 64 || records[i].length % 4) goto invalid;

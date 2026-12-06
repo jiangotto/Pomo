@@ -14,6 +14,9 @@
 module vin_mipi (
 	input  wire         clk,
 	input  wire         rst_n,
+	input  wire         lut_valid,
+	input  wire         lut_commit_accepted,
+	input  wire         lut_select_autolut,
 
 	// MIPI PHY pins
 	inout  wire         mipi_clk_p,
@@ -56,6 +59,8 @@ module vin_mipi (
 	wire       clk_byte_out;
 	wire       ready;
 	wire       receiver_trained;
+	wire       hs_control_accepted;
+	wire       retrain_request;
 	wire       receiver_train_failed;
 	wire       receiver_stream_fault;
 	wire       converter_stream_fault;
@@ -139,6 +144,7 @@ module vin_mipi (
 		.clk_word    (clk_byte_out),
 		.data_out    (dphy_data_bus),
 		.hs_en       (hs_en_reg),
+		.retrain_request(retrain_request),
 		.clk_term_en (1'b1),
 		.data_term_en(hs_en_reg),
 		.train_packet_done(long_packet_done),
@@ -298,93 +304,46 @@ module vin_mipi (
 		.payload_crc_ok(payload_crc_ok)
 	);
 
-    // LUT transport merge: HS runtime uploads only. LP generic packets have
-    // no connection to the loader. Keep the existing HS clock crossing.
-    assign v_lut_clk = clk;
-    wire hs_start = o_long_start && o_dt == 6'h29;
-    wire hs_done = long_packet_done && o_dt == 6'h29;
-    reg hs_first_pending;
-    wire hs_data = o_dt == 6'h29 && o_payload_dv[0] &&
-                   (hs_start || hs_first_pending || o_payload_dv[3]);
-    wire [7:0] hs_byte = (hs_start || hs_first_pending) ? o_payload[7:0] : o_payload[31:24];
-    always @(posedge clk_byte_out or negedge rst_n)
-        if (!rst_n) hs_first_pending <= 0;
-        else if (o_dt == 6'h29) begin
-            if (hs_start) hs_first_pending <= 1;
-            if (o_payload_dv[0]) hs_first_pending <= 0;
-        end
+    // HS commands and LUT writes share the receiver word clock.
+    assign v_lut_clk = clk_byte_out;
+    assign retrain_request = receiver_trained &&
+        (lut_commit_accepted || (hs_control_accepted && lut_valid));
 
-    // A 16-entry BSRAM queue absorbs one standard 64-byte wire packet.
-    // Both frontends use events 0..3=commands, 4=start, 5=byte, 6=done.
-    // HS event 7 combines start+byte for a header ending within a word.
-    // A valid multiple-of-four payload cannot end with a decoded byte and
-    // CRC on the same word; reject such malformed input rather than lose data.
-    wire hs_bad_start = hs_start && (o_wc == 0 || o_wc[1:0] != 0);
-    wire hs_event = hs_lut_command_valid || hs_start || hs_data || hs_done;
-    wire hs_begin = hs_lut_command_valid && hs_lut_command == 0 && hs_lut_value == 8'hA6;
-    wire [2:0] hs_kind = hs_lut_command_valid ? {1'b0,hs_lut_command} :
-        (hs_bad_start || (hs_done && hs_data)) ? 3'd2 :
-        hs_start ? (hs_data ? 3'd7 : 3'd4) : hs_done ? 3'd6 : 3'd5;
-    wire [10:0] hs_event_in = {hs_kind, hs_lut_command_valid ? hs_lut_value :
-        hs_done ? {7'd0,payload_crc_ok} : hs_byte};
-    wire [15:0] hs_event_out;
-    wire hs_event_full, hs_event_empty;
-    reg hs_event_overflow;
-    wire hs_event_write = hs_event && (!hs_event_overflow || hs_begin);
-    always @(posedge clk_byte_out or negedge rst_n)
-        if (!rst_n) hs_event_overflow <= 0;
-        else if (hs_event_write && hs_event_full) hs_event_overflow <= 1;
-        else if (hs_begin) hs_event_overflow <= 0;
-    // Dedicated 16x16 HS-to-SYS event queue; one SDPB, no video path changes.
-    reg [4:0] event_wp,event_rp,event_wg,event_rg;
-    (* ASYNC_REG="TRUE" *) reg [4:0] event_rm,event_rs,event_wm,event_ws;
-    wire [4:0] event_wn=event_wp+1'b1,event_rn=event_rp+1'b1;
-    assign hs_event_full=event_wg=={~event_rs[4:3],event_rs[2:0]};
-    assign hs_event_empty=event_rg==event_ws;
-    wire event_pop=!hs_event_empty;
-    wire [3:0] event_read_address=event_pop?event_rn[3:0]:event_rp[3:0];
-    wire [31:0] event_read_word;
-    SDPB #(.READ_MODE(1'b0),.BIT_WIDTH_0(16),.BIT_WIDTH_1(16),.RESET_MODE("ASYNC")) u_lut_event_ram (
-        .DO(event_read_word),.CLKA(clk_byte_out),.CEA(hs_event_write&&!hs_event_full&&rst_n),.RESETA(1'b0),
-        .CLKB(clk),.CEB(1'b1),.RESETB(!rst_n),.OCE(1'b1),.BLKSELA(3'd0),.BLKSELB(3'd0),
-        .ADA({6'd0,event_wp[3:0],4'd3}),.ADB({6'd0,event_read_address,4'd0}),.DI({21'd0,hs_event_in}));
-    assign hs_event_out=event_read_word[15:0];
-    always @(posedge clk_byte_out or negedge rst_n)
-        if(!rst_n)begin event_wp<=0;event_wg<=0;event_rm<=0;event_rs<=0;end
-        else begin
-            event_rm<=event_rg;event_rs<=event_rm;
-            if(hs_event_write&&!hs_event_full)begin event_wp<=event_wn;event_wg<=event_wn^(event_wn>>1);end
-        end
-    always @(posedge clk or negedge rst_n)
-        if(!rst_n)begin event_rp<=0;event_rg<=0;event_wm<=0;event_ws<=0;end
-        else begin
-            event_wm<=event_wg;event_ws<=event_wm;
-            if(event_pop)begin event_rp<=event_rn;event_rg<=event_rn^(event_rn>>1);end
-        end
-    (* ASYNC_REG="TRUE" *) reg [1:0] hs_overflow_sync;
-    reg hs_overflow_seen;
-    always @(posedge clk or negedge rst_n)
-        if (!rst_n) begin hs_overflow_sync <= 0; hs_overflow_seen <= 0; end
-        else begin
-            hs_overflow_sync <= {hs_overflow_sync[0],hs_event_overflow};
-            hs_overflow_seen <= hs_overflow_sync[1];
-        end
-    wire hs_poison = hs_overflow_sync[1] && !hs_overflow_seen;
-    wire hs_fire = !hs_event_empty;
-    wire event_fire = hs_fire;
-    wire [2:0] event_kind = hs_event_out[10:8];
-    wire [7:0] event_value = hs_event_out[7:0];
-    assign v_lut_cmd_valid = hs_poison || (event_fire && !event_kind[2]);
-    assign v_lut_cmd = hs_poison ? 2'd2 : event_kind[1:0];
-    assign v_lut_value = event_value;
-    assign v_lut_start = event_fire && (event_kind == 4 || event_kind == 7);
-    assign v_lut_done = event_fire && event_kind == 6;
-    assign v_lut_crc_ok = event_value[0];
-    // The HS frontend validates wire length before emitting a start event.
-    assign v_lut_length = 16'd4;
-    assign v_lut_payload = {4{event_value}};
-    assign v_lut_payload_dv = {4{event_fire && (event_kind == 5 || event_kind == 7)}};
+    // HS LUT payload conversion (two lanes, one replicated byte per word).
+    generate if (`MIPI_RX_LANES == 2) begin : g_lut_upload
+        wire hs_start = o_long_start && o_dt == 6'h29;
+        wire hs_done = long_packet_done && o_dt == 6'h29;
+        reg hs_first_pending;
+        wire hs_data = o_dt == 6'h29 && o_payload_dv[0] &&
+                       (hs_start || hs_first_pending || o_payload_dv[3]);
+        wire [7:0] hs_byte = (hs_start || hs_first_pending) ? o_payload[7:0] : o_payload[31:24];
+        always @(posedge clk_byte_out or negedge rst_n)
+            if (!rst_n) hs_first_pending <= 0;
+            else if (o_dt == 6'h29) begin
+                if (hs_start) hs_first_pending <= 1;
+                if (o_payload_dv[0]) hs_first_pending <= 0;
+            end
 
+        assign v_lut_cmd_valid = hs_lut_command_valid;
+        assign v_lut_cmd = hs_lut_command;
+        assign v_lut_value = hs_lut_value;
+        assign v_lut_start = hs_start;
+        assign v_lut_done = hs_done;
+        assign v_lut_crc_ok = payload_crc_ok;
+        assign v_lut_length = o_wc;
+        assign v_lut_payload = {24'd0, hs_byte};
+        assign v_lut_payload_dv = {3'd0, hs_data};
+    end else begin : g_no_lut_upload
+        assign v_lut_cmd_valid = 0;
+        assign v_lut_cmd = 0;
+        assign v_lut_value = 0;
+        assign v_lut_start = 0;
+        assign v_lut_done = 0;
+        assign v_lut_crc_ok = 0;
+        assign v_lut_length = 0;
+        assign v_lut_payload = 0;
+        assign v_lut_payload_dv = 0;
+    end endgenerate
 
 
 	reg o_sp_en_dl;
@@ -502,7 +461,15 @@ module vin_mipi (
 
 	wire rst_n_byte_sync  = byte_reset_sync[2];
 	wire rst_n_pixel_sync = pixel_reset_sync[2];
-	assign v_ready = rst_n_pixel_sync;
+	// The converter can reacquire sync before releasing the display pipeline.
+	reg video_frame_ready;
+	always @(posedge clk_pixel_out or negedge rst_n_pixel_sync) begin
+		if (!rst_n_pixel_sync)
+			video_frame_ready <= 0;
+		else if (conv_vsync)
+			video_frame_ready <= 1;
+	end
+	assign v_ready = video_frame_ready;
 
 	// Runtime TCON register bank. vin_mipi only supplies validated protocol
 	// fields; register meanings and clock-domain transfers live in one place.
@@ -512,6 +479,7 @@ module vin_mipi (
 		.byte_clk      (clk_byte_out),
 		.pixel_clk     (clk_pixel_out),
 		.pixel_rst_n   (rst_n_pixel_sync),
+		.mode_pixel_ready(v_ready),
 		.sp_en         (o_sp_en),
 		.ecc_ok        (ecc_ok),
 		.dt            (o_sp_dt),
@@ -523,7 +491,9 @@ module vin_mipi (
 		.mode_write    (v_mode_cmd_valid),
 		.mode_value    (v_mode_cmd_value),
 		.panel_power   (tcon_power_request),
-		.reinit_request(v_reinit_cmd_valid)
+		.reinit_request(v_reinit_cmd_valid),
+		.hs_control_accepted(hs_control_accepted),
+		.lut_select_autolut(lut_select_autolut)
 	);
 
 	// =========================================================================

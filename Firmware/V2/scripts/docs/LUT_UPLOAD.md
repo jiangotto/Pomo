@@ -14,6 +14,7 @@
 | `23` | `61 NN` | 设置待用的实际帧数，十六进制 `01..40`，即 1～64；LUT 此时仍无效 |
 | `29` | `D0 D0 D0 D0 D1 D1 D1 D1 ...` | 将每个 MI 字节连续发送四份，按 MI 地址顺序上传 |
 | `23` | `63 00` | COMMIT：完整收到 4096 个 MI 字节、设置过合法帧数、接收过程未报告错误后才恢复 LUT 有效（HS CRC 当前关闭） |
+| `23` | `63 0C` | COMMIT 并选择 AUTO LUT，校验条件和 `63 00` 相同 |
 | `23` | `60 00` | ABORT：取消本次上传，LUT 保持无效，必须重新完整上传 |
 | `23` | `50 0C` | 选择 AUTO LUT，含义与之前一致 |
 
@@ -23,13 +24,13 @@ HS LUT 长包负载必须非空且长度是 4 的倍数。HS 接收当前不校�
 
 MI 文件本身仍是 4096 字节，只有发送时才展开成 16384 字节。四份编码让每个接收时钟最多解出一个 MI 字节，直接写原有的 8 位 SDPB；处理一字节、两字节、三字节或整字起始偏移时不需要高速跨时钟 FIFO或 32 位移位拼接器。原有两块波形 BSRAM 及其官方 IPC 均保持 4096×8。生成器和 C 工具在发送前检查每组四份一致。
 
-默认每个长包承载 **16 个 MI 字节 / 64 个线上负载字节**，4096 字节需要 256 个长包；加 BEGIN、帧数、COMMIT 和可选模式 C，共 **260 个包**。可用 `--chunk-bytes 1..16` 调小每包 MI 字节数。工具将线上负载限制为 64 字节，以限制一次排入主机 payload FIFO 的数据量。
+默认每个长包承载 **16 个 MI 字节 / 64 个线上负载字节**，4096 字节需要 256 个长包；加 BEGIN、帧数和 COMMIT，共 **259 个包**。可用 `--chunk-bytes 1..16` 调小每包 MI 字节数。工具将线上负载限制为 64 字节，以限制一次排入主机 payload FIFO 的数据量。
 
 少数据、多数据、ECC 错误、非法包长、未设置帧数、帧数越界、旧 `62` 数据命令或非法提交都不能恢复 LUT 有效。错误会终止当前上传；后续数据和提交被忽略，必须重新 BEGIN。数据先写入已经失效的单份 RAM，不能回滚。COMMIT 前不得恢复面板驱动。
 
-BEGIN 后等待 50 ms 再开始数据传送，COMMIT 后等待 50 ms。成功提交后，若原来的面板电源请求是开启，会重新上电并执行原有 32 帧清屏；如果此前发送 `51 00`，则仍保持关机，直到 `51 01`。上传不会自行选择模式，生成器的 `--select-autolut` 会追加 `50 0C`。
+BEGIN 后等待 50 ms 再开始数据传送，COMMIT 后等待 50 ms。成功提交后，若原来的面板电源请求是开启，会重新上电并执行原有 32 帧清屏；如果此前发送 `51 00`，则仍保持关机，直到 `51 01`。默认 `63 00` 保持当前显示模式，`--select-autolut` 将最后一包改为 `63 0C`。这版固件应重新生成带自动模式选择的旧上传文件，以免旧文件在提交后再发出单独的模式命令。FPGA 以成功提交为重训请求，等待当前 HS burst 结束后启动。
 
-HS LUT 事件经现有异步事件 FIFO 跨到系统时钟域；LUT 写地址和写时钟均在系统时钟域。有效状态通过同步器送到系统时钟域驱动 PMIC；原始无效状态同时用于立即钳位面板引脚，保护不依赖像素时钟。帧数只在停止驱动期间改变，再同步到像素域。
+HS LUT 命令、数据及 RAM 写口共用接收 word clock。有效状态通过同步器送到系统时钟域驱动 PMIC；原始无效状态同时用于立即钳位面板引脚，保护不依赖像素时钟。帧数只在停止驱动期间改变，再同步到像素域。
 
 **LUT 上传仅支持双 Lane 的 HS 路径，需要持续运行的视频/时钟。** LPDT 开机模式、面板电源和清屏命令仍保留，但LPDT LUT 上传不再支持。通用 LP 长包事件接口为 `event_type=4` 开始（`long_length` 为 16 位负载长度）、`5` 原始字节、`6` 结束（`event_data[0]` 为 CRC 结果）、`2` 接收错误；数据在 CRC 结果前到达，消费者必须等待结束结果。该接口不要求四字节重复，当前在 `vin_mipi` 留空，因此综合可能裁剪未使用的长包逻辑；它不是一个已接入功能后端的 LP 命令。保持 DSI Host 在 Video Mode，禁止为上传切换 `MODE_CFG`。
 
@@ -38,8 +39,8 @@ HS LUT 事件经现有异步事件 FIFO 跨到系统时钟域；LUT 写地址和
 仓库根目录，例如 30 帧的 gray8 GC16：
 
 ```powershell
-python Firmware/V2/scripts/lut_upload.py Firmware/V2/scripts/E0470A01/MindReset/raw/gray8_gc16.mi --frames 30 --select-autolut -o tmp/gray8_gc16-long.dts
-python Firmware/V2/scripts/lut_upload.py Firmware/V2/scripts/E0470A01/MindReset/raw/gray8_gc16.mi --frames 30 --select-autolut --format binary -o tmp/gray8_gc16-long.bin
+python Firmware/V2/scripts/transport/lut_upload.py Firmware/V2/scripts/waveforms/E0470A01/MindReset/raw/gray8_gc16.mi --frames 30 --select-autolut -o tmp/gray8_gc16-long.dts
+python Firmware/V2/scripts/transport/lut_upload.py Firmware/V2/scripts/waveforms/E0470A01/MindReset/raw/gray8_gc16.mi --frames 30 --select-autolut --format binary -o tmp/gray8_gc16-long.bin
 ```
 
 生成器严格检查 MI 的 Hex/4096/8 头和数据长度。帧数必须明确指定，不能通过尾部零值推断；零驱动阶段也是合法波形的一部分。
@@ -52,10 +53,10 @@ DTS/二进制记录格式均为 `[DT, 发送后延时ms, 负载长度, 负载...
 29 01 40 ...64 个展开数据字节... # 长包，随后等 1 ms
 ...
 23 32 02 63 00                 # COMMIT，随后等 50 ms
-23 0A 02 50 0C                 # AUTO LUT，随后等 10 ms
+                                # 使用 63 0C 替代 63 00 可同时选择 AUTO LUT
 ```
 
-默认 DTS 指定延时合计 0.366 秒。C 工具目前保守地保证每包至少 1 ms 间隔，即使生成时设置了零延时也如此。实际还包括主机发送、FIFO 等待和工具恢复配置前的等待；面板重新清屏、预驱动、holdoff 及等待全局阶段对齐另外计时，不能把上传时间当作整次刷新时间。
+默认 DTS 指定延时合计 0.356 秒。C 工具目前保守地保证每包至少 1 ms 间隔，即使生成时设置了零延时也如此。实际还包括主机发送、FIFO 等待和工具恢复配置前的等待；面板重新清屏、预驱动、holdoff 及等待全局阶段对齐另外计时，不能把上传时间当作整次刷新时间。
 
 ## RK3506 实时发送
 
@@ -113,4 +114,4 @@ python Firmware/V2/scripts/tests/run_lut_tests.py
 
 当前约束下 Setup/Hold TNS 均为 0；sys/byte/pixel/HyperRAM fabric 的 Fmax 分别为 36.085/65.419/81.928/83.719 MHz，约束为 27/60.096/80/83.001 MHz。原有 PLL 输入频率标签及 `sys_clk_d` 通用时钟布线警告仍在。CLS 已满，其他配置须单独验证。
 
-主机工具已通过模拟寄存器测试：260 个头部、4096 个 payload FIFO 字写入顺序、会话级两次 CMD/两次 VID 配置写入，以及非法文件在 MMIO 前拒绝。尚未在 RK3506 上编译/运行该版本，长包链路、面板显示效果和偏移问题仍需上板验证。
+旧版主机工具曾通过模拟寄存器测试：260 个头部、4096 个 payload FIFO 字写入顺序、会话级两次 CMD/两次 VID 配置写入，以及非法文件在 MMIO 前拒绝。尚未在 RK3506 上编译/运行该版本，长包链路、面板显示效果和偏移问题仍需上板验证。

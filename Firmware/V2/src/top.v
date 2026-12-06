@@ -80,6 +80,7 @@ module top (
 	// PMIC control
 	// =========================================================================
 	wire lut_command_valid, lut_write_enable, lut_valid;
+	wire lut_commit_accepted, lut_select_autolut;
 	wire [1:0] lut_command;
 	wire [7:0] lut_value, lut_write_data;
 	wire [31:0] lut_payload;
@@ -95,7 +96,8 @@ module top (
 		.packet_done(lut_done), .packet_crc_ok(lut_crc_ok),
 		.command_valid(lut_command_valid), .command(lut_command), .value(lut_value),
 		.write_enable(lut_write_enable), .write_address(lut_write_address),
-		.write_data(lut_write_data), .valid(lut_valid), .last_phase(lut_last_phase)
+		.write_data(lut_write_data), .valid(lut_valid), .last_phase(lut_last_phase),
+		.commit_accepted(lut_commit_accepted), .select_autolut(lut_select_autolut)
 	);
 	wire pmic_ready;
 	wire mipi_power_request;
@@ -158,6 +160,9 @@ module top (
 	vin_mipi u_vin_mipi (
 		.clk         (sys_clk),
 		.rst_n       (sys_rst_n),
+		.lut_valid   (lut_valid),
+		.lut_commit_accepted(lut_commit_accepted),
+		.lut_select_autolut(lut_select_autolut),
 		.mipi_clk_p  (mipi_clk_p),
 		.mipi_clk_n  (mipi_clk_n),
 		.mipi_lane0_p(mipi_lane0_p),

@@ -32,8 +32,8 @@ def read_sequence(path):
     end = len(packets)
     if packets[-1][0] == 0x23 and packets[-1][2:] == b"\x02\x50\x0c":
         end -= 1
-    if packets[end - 1][0] != 0x23 or packets[end - 1][2:] != b"\x02\x63\x00":
-        raise ValueError("expected COMMIT 23/63=00")
+    if packets[end - 1][0] != 0x23 or packets[end - 1][2:] not in (b"\x02\x63\x00", b"\x02\x63\x0c"):
+        raise ValueError("expected COMMIT 23/63=00 or 23/63=0C")
     image = bytearray()
     for packet in packets[2:end - 1]:
         if packet[0] != 0x29 or not 4 <= packet[2] <= 64 or packet[2] % 4:

@@ -12,18 +12,24 @@ module test_lp_lut;
         .sp_en(sp),.dt(dt),.wc(wc),.event_valid(lp_valid),.event_type(lp_type),.event_data(lp_data),.long_length(lp_length));
     // Exercise retained startup commands through the real TCON bank. The
     // forwarded HS clocks are absent when the LP command is received.
-    reg mode_pixel_clk=0, run_mode_pixel=0, mode_pixel_rst_n=0;
+    reg mode_pixel_clk=0, run_mode_pixel=0, mode_pixel_rst_n=0, mode_pixel_ready=0;
+    reg hs_mode_valid=0;
+    reg [15:0] hs_control_wc=16'h0a50;
+    wire reinit_request;
+    integer reinit_count=0;
+    always @(posedge mode_pixel_clk) if(reinit_request) reinit_count=reinit_count+1;
+    wire select_autolut;
     always #5.952381 if(run_mode_pixel) mode_pixel_clk=~mode_pixel_clk;
     wire mode_write;
     wire [3:0] mode_value;
     reg [3:0] received_mode=4'h8;
     tcon_regs startup_controls(.rst_n(rst_n),.sys_clk(clk),.byte_clk(byte_clk),
-        .pixel_clk(mode_pixel_clk),.pixel_rst_n(mode_pixel_rst_n),
-        .sp_en(1'b0),.ecc_ok(1'b0),.dt(6'd0),.wc(16'd0),
-        .lp_sp_en(sp),.lp_dt(dt),.lp_wc(wc),
-        .mode_write(mode_write),.mode_value(mode_value));
-    always @(posedge mode_pixel_clk or negedge mode_pixel_rst_n)
-        if(!mode_pixel_rst_n) received_mode<=4'h8;
+        .pixel_clk(mode_pixel_clk),.pixel_rst_n(mode_pixel_rst_n),.mode_pixel_ready(mode_pixel_ready),
+        .sp_en(hs_mode_valid),.ecc_ok(1'b1),.dt(6'h23),.wc(hs_control_wc),
+        .lut_select_autolut(select_autolut), .lp_sp_en(sp),.lp_dt(dt),.lp_wc(wc),
+        .mode_write(mode_write),.mode_value(mode_value),.reinit_request(reinit_request));
+    always @(posedge mode_pixel_clk or negedge mode_pixel_ready)
+        if(!mode_pixel_ready) received_mode<=4'h8;
         else if(mode_write) received_mode<=mode_value;
     reg hs_cmd_valid=0, hs_start=0, hs_done=0, hs_crc=1;
     reg [1:0] hs_cmd=0;
@@ -46,7 +52,13 @@ module test_lp_lut;
         .v_lut_start(start_packet),.v_lut_done(done_packet),.v_lut_crc_ok(crc_ok),
         .v_lut_length(length),.v_lut_payload(payload),.v_lut_payload_dv(dv));
     wire we, valid; wire [11:0] address; wire [7:0] data; wire [5:0] last_phase;
-    lut_loader loader(.clk(lut_clk),.rst_n(rst_n),.command_valid(cmd_valid),.command(cmd),.value(value),
+    wire commit_accepted;
+    integer commits=0, auto_selections=0;
+    always @(posedge lut_clk) begin
+        if (commit_accepted) commits=commits+1;
+        if (select_autolut) auto_selections=auto_selections+1;
+    end
+    lut_loader loader(.commit_accepted(commit_accepted), .select_autolut(select_autolut),.clk(lut_clk),.rst_n(rst_n),.command_valid(cmd_valid),.command(cmd),.value(value),
         .packet_start(start_packet),.packet_length(length),.payload(payload),.payload_dv(dv),
         .packet_done(done_packet),.packet_crc_ok(crc_ok),.write_enable(we),.write_address(address),
         .write_data(data),.valid(valid),.last_phase(last_phase));
@@ -123,8 +135,9 @@ module test_lp_lut;
     task automatic hs_command(input [1:0] c, input [7:0] v);
         begin @(negedge byte_clk);hs_cmd_valid=1;hs_cmd=c;hs_value=v;@(negedge byte_clk);hs_cmd_valid=0;repeat(12)@(posedge clk);end
     endtask
-    task automatic full_hs(input integer seed, frames=64);
-        integer i,k,n,offset; reg[31:0] word_data;begin
+    task automatic full_hs(input integer seed, frames=64, input bit select_mode=0);
+        integer i,k,n,offset,previous_commits,previous_selections; reg[31:0] word_data;begin
+            previous_commits=commits;previous_selections=auto_selections;
             hs_command(0,8'ha6);if(frames>0)hs_command(1,frames);
             for(i=0;i<4096;i=i+16)begin
                 // All four header alignments, including start+first data.
@@ -140,7 +153,10 @@ module test_lp_lut;
                 end
                 hs_dv=0;hs_done=1;@(negedge byte_clk);hs_done=0;repeat(40)@(posedge clk);
             end
-            hs_command(3,0);repeat(4)@(posedge byte_clk);
+            hs_command(3,select_mode?8'h0c:8'h00);repeat(4)@(posedge byte_clk);
+            if(commits!=previous_commits+(frames!=0) ||
+               auto_selections!=previous_selections+(select_mode && frames!=0))
+                $fatal(1,"Incorrect commit/select event count");
             if(frames==0)begin if(valid)$fatal(1,"missing frames accepted");end
             else if(!valid || last_phase!=frames-1)$fatal(1,"HS retry failed");check_ram(seed);
             $display("HS full image after LP PASS");
@@ -194,10 +210,14 @@ module test_lp_lut;
         short_packet(8'h50,8'h0b);
         run_mode_pixel=1;mode_pixel_rst_n=1;
         repeat(16)@(negedge mode_pixel_clk);
+        mode_pixel_ready=1;
+        repeat(16)@(negedge mode_pixel_clk);
         if(received_mode!=4'hb)$fatal(1,"LP startup FASTGREY lost when video clock starts");
-        mode_pixel_rst_n=0;
+        mode_pixel_ready=0;mode_pixel_rst_n=0;
         repeat(4)@(negedge mode_pixel_clk);
         mode_pixel_rst_n=1;
+        repeat(16)@(negedge mode_pixel_clk);
+        mode_pixel_ready=1;
         repeat(16)@(negedge mode_pixel_clk);
         if(received_mode!=4'hb)$fatal(1,"LP startup FASTGREY lost after video reset");
         $display("LP_MODE_REPLAY_PASS");
@@ -218,17 +238,52 @@ module test_lp_lut;
         if(lp_errors!=previous_errors+1)$fatal(1,"truncated LP packet not rejected");
         if(!valid || writes!=previous_writes)$fatal(1,"LP error changed LUT");
         run_byte=1;repeat(12)@(posedge clk);full_hs(23);
-        full_hs(91,0);
-        full_hs(37);
-        // An overlong uninterrupted HS burst must fail closed on queue overflow.
+        // Simulate the gap between converter reset release and first VSYNC
+        // after a retrain triggered by the HS mode command.
+        @(negedge mode_pixel_clk);mode_pixel_ready=0;mode_pixel_rst_n=0;
+        @(negedge byte_clk);hs_mode_valid=1;
+        @(negedge byte_clk);hs_mode_valid=0;
+        repeat(8)@(negedge clk);
+        @(negedge mode_pixel_clk);mode_pixel_rst_n=1;
+        repeat(24)@(negedge mode_pixel_clk);
+        if (mode_write || received_mode!=4'h8) $fatal(1,"Mode replayed during display reset");
+        mode_pixel_ready=1;
+        repeat(16)@(negedge mode_pixel_clk);
+        if(received_mode!=4'ha)$fatal(1,"HS mode lost before first VSYNC");
+        full_hs(91,0,1);
+        if(received_mode!=4'ha)$fatal(1,"Failed commit changed display mode");
+        full_hs(37,30,1);
+        if(received_mode!=4'hc)$fatal(1,"Successful 63 0C did not select AUTO LUT");
+        // Two write toggles can fit between system clock samples; the
+        // mailbox must deliver the latest retained mode after acknowledgement.
+        @(posedge clk); #1; hs_control_wc=16'h0a50;hs_mode_valid=1;
+        @(posedge byte_clk); #1; hs_control_wc=16'h0b50;
+        @(posedge byte_clk); #1; hs_mode_valid=0;
+        repeat(20)@(negedge clk);
+        if(received_mode!=4'hb)$fatal(1,"Back-to-back HS mode writes lost the final value");
+
+        @(negedge mode_pixel_clk);mode_pixel_ready=0;mode_pixel_rst_n=0;
+        @(negedge byte_clk);hs_control_wc=16'ha552;hs_mode_valid=1;
+        @(negedge byte_clk);hs_mode_valid=0;
+        repeat(20)@(negedge clk);
+        if(reinit_count!=0)$fatal(1,"Reinit consumed while display held in reset");
+        @(negedge mode_pixel_clk);mode_pixel_rst_n=1;mode_pixel_ready=1;
+        repeat(20)@(negedge clk);
+        if(reinit_count!=1)$fatal(1,"Pending reinit lost");
+        @(negedge mode_pixel_clk);mode_pixel_ready=0;mode_pixel_rst_n=0;
+        repeat(8)@(negedge mode_pixel_clk);
+        mode_pixel_rst_n=1;mode_pixel_ready=1;
+        repeat(20)@(negedge clk);
+        if(reinit_count!=1)$fatal(1,"Consumed reinit replayed after video reset");
+        $display("TCON_MAILBOX_PASS");
+        // A wire packet longer than the old queue can now run at word rate.
         hs_command(0,8'ha6);hs_command(1,30);
-        @(negedge byte_clk);hs_start=1;hs_length=1024;
-        @(negedge byte_clk);hs_start=0;hs_dv=15;
-        repeat(256)@(negedge byte_clk);
+        @(negedge byte_clk);hs_start=1;hs_length=16384;hs_payload=0;hs_dv=15;
+        @(negedge byte_clk);hs_start=0;
+        repeat(4095)@(negedge byte_clk);
         hs_dv=0;hs_done=1;@(negedge byte_clk);hs_done=0;
-        hs_command(3,0);repeat(100)@(posedge clk);
-        if(valid || !transport.hs_event_overflow)$fatal(1,"HS overflow accepted");
-        full_hs(37);
+        hs_command(3,0);
+        if(!valid || last_phase!=29)$fatal(1,"word-rate upload failed");
         $display("LP_GENERIC_HS_LUT_PASS");$finish;
     end
     initial begin #1000000000;$fatal(1,"simulation timeout");end
