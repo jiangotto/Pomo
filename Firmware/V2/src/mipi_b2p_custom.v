@@ -406,8 +406,6 @@ module mipi_b2p_custom #(
 	// The original toggle and single pending slot could overwrite short lines.
 	wire [19:0] desc_data;
 	wire desc_full,desc_empty,desc_pop;
-	wire [15:0] line_bytes_sync=desc_data[15:0];
-	wire [3:0] first_count_sync=desc_data[19:16];
 	// Two lanes can deliver short packets faster than one descriptor round trip
 	// while the preceding longer line is draining; include that CDC backlog.
 	mipi_b2p_line_queue #(.ADDR_BITS(LANES==1 ? 2 : 3)) u_lines(
@@ -417,6 +415,8 @@ module mipi_b2p_custom #(
 	reg [15:0] bytes_remaining;
 	reg [14:0] fifo_words_remaining;
 	reg        fifo_words_active;
+	reg        line_start_pending;
+	reg [19:0] next_line_desc;
 	reg [3:0] first_count_pixel;
 	reg [1:0] first_word_state;
 	reg        fifo_q_valid;
@@ -467,20 +467,27 @@ module mipi_b2p_custom #(
 	assign recovery_vss = i_sp_en && (i_sp_dt == 6'h01);
 	wire fifo_rd_en = fifo_rd_ready && !fifo_empty &&
 		fifo_words_active && !(fifo_q_valid && (pixel_phase == 2'd2));
-	wire line_desc_edge=desc_pop;
+	wire [15:0] next_line_bytes = next_line_desc[15:0];
+	wire [3:0] next_first_count = next_line_desc[19:16];
 	wire line_idle = (bytes_remaining == 16'd0) &&
 		!fifo_words_active;
 	wire hsync_blocks_line_start;
 	// A burst sender may deliver its first RGB bytes while the synthesized
 	// HSYNC pulse is still active. Keep the descriptor/data queued until that
 	// pulse ends; the raster consumer needs sync and active video separated.
-	assign desc_pop=fifo_rd_ready&&line_idle&&!desc_empty&&!hsync_blocks_line_start;
+	assign desc_pop=fifo_rd_ready&&line_idle&&!line_start_pending&&!desc_empty&&!hsync_blocks_line_start;
+
+	// Register the descriptor to keep line completion and FIFO word-count
+	// arithmetic off the same pixel-clock path.
+	always @(posedge clk_pixel)
+		if (desc_pop) next_line_desc <= desc_data;
 
 	always @(posedge clk_pixel or negedge stream_rst_n_pixel) begin
 		if (!stream_rst_n_pixel) begin
 			bytes_remaining <= 16'd0;
 			fifo_words_remaining <= 15'd0;
 			fifo_words_active <= 1'b0;
+			line_start_pending <= 1'b0;
 			first_count_pixel <= 4'd0;
 			first_word_state <= 2'd0;
 			fifo_q_valid <= 1'b0;
@@ -573,11 +580,12 @@ module mipi_b2p_custom #(
 					fifo_words_active <= 1'b0;
 			end
 
-			if (line_desc_edge) begin
-				bytes_remaining<=line_bytes_sync;
-				fifo_words_remaining<=fifo_words_for_line(line_bytes_sync,first_count_sync);
-				fifo_words_active<=(line_bytes_sync!=0);
-				first_count_pixel<=first_count_sync;first_word_state<=0;
+			line_start_pending <= desc_pop || (line_start_pending && hsync_blocks_line_start);
+			if (line_start_pending && !hsync_blocks_line_start) begin
+				bytes_remaining<=next_line_bytes;
+				fifo_words_remaining<=fifo_words_for_line(next_line_bytes,next_first_count);
+				fifo_words_active<=(next_line_bytes!=0);
+				first_count_pixel<=next_first_count;first_word_state<=0;
 				pixel_phase<=0;carry_bytes<=0;
 			end
 		end
