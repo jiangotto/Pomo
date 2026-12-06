@@ -54,11 +54,11 @@
 
 // Number of CKV shifts from sampling STV through the shift immediately before
 // G1 is selected. Unlike the MIPI vertical porches, this is a panel property.
-`define EPD_STV_TO_G1_CKV  4
+`define EPD_STV_TO_G1_CKV	5
 
 `define DEFAULT_VFP         8'd3
 `define DEFAULT_VSYNC       8'd5
-`define DEFAULT_VBP         8'd17
+`define DEFAULT_VBP         8'd20
 `define DEFAULT_VACT        10'd684
 `define DEFAULT_HFP         8'd48
 `define DEFAULT_HSYNC       8'd32

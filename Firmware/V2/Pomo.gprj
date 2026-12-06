@@ -51,12 +51,6 @@
         <File path="src/Pomo_2lane.sdc" type="file.sdc" enable="1"/>
         <File path="src/Pomo_4lane.sdc" type="file.sdc" enable="0"/>
         <File path="noise/noise.mi" type="file.other" enable="1"/>
-        <File path="waveform/a2_wvfm.mi" type="file.other" enable="1"/>
-        <File path="waveform/autolut.mi" type="file.other" enable="1"/>
-        <File path="waveform/du.mi" type="file.other" enable="1"/>
-        <File path="waveform/du4_wvfm.mi" type="file.other" enable="1"/>
-        <File path="waveform/du_wvfm.mi" type="file.other" enable="1"/>
         <File path="waveform/gc16.mi" type="file.other" enable="1"/>
-        <File path="waveform/gc16_wvfm.mi" type="file.other" enable="1"/>
     </FileList>
 </Project>

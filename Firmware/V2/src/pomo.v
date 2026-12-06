@@ -149,7 +149,7 @@ module pomo (
 	wire scan_in_vsync;
 	wire scan_in_vbp;
 	wire scan_in_vact;
-	wire scan_in_vact_le;
+	reg  scan_source_latch;
 	wire scan_in_gate_start;
 	wire scan_in_gate_blank;
 	wire scan_in_hsync;
@@ -159,12 +159,15 @@ module pomo (
 	assign scan_in_vsync = vin_vsync;
 	assign scan_in_vbp   = frame_valid && (scan_v_cnt >= VSYNC) && (scan_v_cnt < VSYNC + VBP);
 	assign scan_in_vact  = frame_valid && (scan_v_cnt >= VSYNC + VBP) && (scan_v_cnt < VSYNC + VBP + VACT);
-	// Pomo streams a completed Source row into the panel one line before it is
-	// latched.  Keep the established next-line window; Caster obtains the same
-	// relationship from the phase of its own free-running scan counter.
-	assign scan_in_vact_le = frame_valid &&
-		(scan_v_cnt >= VSYNC + VBP + 1) &&
-		(scan_v_cnt < VSYNC + VBP + VACT + 1);
+	// HSYNC starts the next line while scan_v_cnt still describes the row
+	// just shifted into the Source driver. Qualify the whole latch pulse
+	// at that boundary so the counter update cannot create a partial pulse.
+	always @(posedge clk) begin
+		if (rst || !sys_ready_clk || vin_vsync_rise || !vin_hsync)
+			scan_source_latch <= 1'b0;
+		else if (vin_hsync_rise)
+			scan_source_latch <= scan_in_vact;
+	end
 	// Start STV early enough that the first active line supplies the final
 	// internal shift before G1. Keep clocking through the trailing VFP so the
 	// last Source row, latched there, receives the final Gate selection.
@@ -536,7 +539,7 @@ module pomo (
 		.rst(rst),
 		.din({scan_in_gate_start, scan_in_gate_blank,
 		      scan_in_vsync, scan_in_vbp, scan_in_vact,
-		      scan_in_vact_le,
+		      scan_source_latch,
 		      scan_in_hfp, scan_in_hsync, scan_in_hbp, scan_in_hact}),
 		.dout(epd_scan_regions)
 	);
@@ -544,7 +547,7 @@ module pomo (
 	wire epd_vsync;
 	wire epd_vbp;
 	wire epd_vact;
-	wire epd_vact_le;
+	wire epd_source_latch;
 	wire epd_gate_start;
 	wire epd_gate_blank;
 	wire epd_hfp;
@@ -552,7 +555,7 @@ module pomo (
 	wire epd_hbp;
 	wire epd_hact;
 	assign {epd_gate_start, epd_gate_blank,
-	        epd_vsync, epd_vbp, epd_vact, epd_vact_le,
+	        epd_vsync, epd_vbp, epd_vact, epd_source_latch,
 	        epd_hfp, epd_hsync, epd_hbp, epd_hact} = epd_scan_regions;
 	wire epd_act = epd_vact && epd_hact;
 
@@ -640,6 +643,6 @@ module pomo (
 
 	assign epd_gdclk = epd_gdclk_delay;
 	assign epd_gdsp = epd_gate_start ? 1'b0 : 1'b1;
-	assign epd_sdle = epd_hsync && epd_vact_le;
+	assign epd_sdle = epd_source_latch;
 
 endmodule
