@@ -259,7 +259,7 @@ module mipi_b2p_custom #(
 			end
 
 			if (!start_packet && fifo_block_wr && !line_desc_sent) begin
-				if (prefill_blocks == 2'd1) begin
+				if (prefill_blocks == (LANES==2 ? 2'd3 : 2'd1)) begin
 					line_desc_wr<=1'b1;line_desc_data<={first_count_byte,line_bytes_byte};
 					line_desc_sent <= 1'b1;
 				end else begin
@@ -274,55 +274,46 @@ module mipi_b2p_custom #(
 			assign fifo_byte_word = i_payload;
 			assign fifo_block_wr = (start_packet || packet_active) && payload_valid;
 		end else if (LANES == 2) begin : g_pack_2lane
-			reg [63:0] word_r;
-			reg [63:0] buffer_r;
-			reg [3:0]  byte_count_r;
-			reg         wr_r;
-
-			reg [95:0] appended;
-			reg [4:0] appended_count;
+			reg [31:0] word_r;
+			reg [31:0] buffer_r;
+			reg [2:0] byte_count_r;
+			reg wr_r;
+			reg [63:0] appended;
+			wire [3:0] appended_count = {1'b0,byte_count_r} + input_valid_count;
+			// Up to three residual bytes; a complete pending word is
+			// retained when a new line starts while the previous tail flushes.
 			always @* begin
 				appended={32'd0,buffer_r};
 				case(byte_count_r)
-				 0:appended[31:0]=i_payload;1:appended[39:8]=i_payload;
-				 2:appended[47:16]=i_payload;3:appended[55:24]=i_payload;
-				 4:appended[63:32]=i_payload;5:appended[71:40]=i_payload;
-				 6:appended[79:48]=i_payload;7:appended[87:56]=i_payload;
-				 default:begin end
+					0:appended[31:0]=i_payload;
+					1:appended[39:8]=i_payload;
+					2:appended[47:16]=i_payload;
+					3:appended[55:24]=i_payload;
+					4:appended[63:32]=i_payload;
 				endcase
-				appended_count={1'b0,byte_count_r}+{1'b0,input_valid_count};
 			end
-			assign fifo_byte_word = word_r;
-			assign fifo_block_wr = wr_r;
-
+			assign fifo_byte_word={32'd0,word_r};
+			assign fifo_block_wr=wr_r;
 			always @(posedge clk_byte or negedge stream_rst_n_byte) begin
-				if (!stream_rst_n_byte) begin
-					word_r <= 64'd0;
-					buffer_r <= 64'd0;
-					byte_count_r <= 4'd0;
-					wr_r <= 1'b0;
-				end else begin
-					wr_r <= 1'b0;
-					if (start_packet) begin
+				if(!stream_rst_n_byte) begin word_r<=0;buffer_r<=0;byte_count_r<=0;wr_r<=0;end
+				else begin
+					wr_r<=0;
+					if(start_packet) begin
 						if(packet_active && byte_count_r!=0)begin word_r<=buffer_r;wr_r<=1;end
-						buffer_r <= {32'd0, i_payload};
-						byte_count_r <= payload_valid ? input_valid_count : 4'd0;
-					end else if (packet_active && payload_valid) begin
-						if(appended_count>=8)begin
-							word_r<=appended[63:0];wr_r<=1;
-							buffer_r<={32'd0,appended[95:64]};byte_count_r<=appended_count-8;
-						end else begin buffer_r<=appended[63:0];byte_count_r<=appended_count;end
-					end else if (packet_end) begin
-						if (byte_count_r != 4'd0) begin
-							word_r <= buffer_r;
-							wr_r <= 1'b1;
+						// The protocol parser leaves at most three payload bytes
+						// after the header; direct test inputs may supply four.
+						buffer_r<=i_payload;byte_count_r<=input_valid_count[2:0];
+						if(payload_valid && input_valid_count==4 && !(packet_active && byte_count_r!=0))begin
+							word_r<=i_payload;wr_r<=1;byte_count_r<=0;
 						end
-						buffer_r <= 64'd0;
-						byte_count_r <= 4'd0;
-					end else if (!packet_active) begin
-						buffer_r <= 64'd0;
-						byte_count_r <= 4'd0;
-					end
+					end else if(packet_active && payload_valid)begin
+						if(appended_count>=4)begin
+							word_r<=appended[31:0];wr_r<=1;buffer_r<=appended[63:32];byte_count_r<=appended_count[2:0]-3'd4;
+						end else begin buffer_r<=appended[31:0];byte_count_r<=appended_count[2:0];end
+					end else if(packet_end)begin
+						if(byte_count_r!=0)begin word_r<=buffer_r;wr_r<=1;end
+						buffer_r<=0;byte_count_r<=0;
+					end else if(!packet_active)begin buffer_r<=0;byte_count_r<=0;end
 				end
 			end
 		end else begin : g_pack_1lane
@@ -406,12 +397,19 @@ module mipi_b2p_custom #(
 	// The original toggle and single pending slot could overwrite short lines.
 	wire [19:0] desc_data;
 	wire desc_full,desc_empty,desc_pop;
+	// A two-lane line never uses the four-lane first-word byte count.  Keep
+	// the narrow descriptor at 16 bits so it fits the otherwise idle BSRAM.
+	localparam integer LINE_DESC_BITS = LANES < 4 ? 16 : 20;
+	generate if (LANES < 4) begin : g_narrow_line_descriptor
+		assign desc_data[19:16] = 4'd0;
+	end endgenerate
 	// Two lanes can deliver short packets faster than one descriptor round trip
 	// while the preceding longer line is draining; include that CDC backlog.
-	mipi_b2p_line_queue #(.ADDR_BITS(LANES==1 ? 2 : 3)) u_lines(
+	mipi_b2p_line_queue #(.ADDR_BITS(LANES==1 ? 2 : 3),
+		.DATA_WIDTH(LINE_DESC_BITS), .USE_BSRAM(LANES < 4)) u_lines(
 	 .wr_clk(clk_byte),.rd_clk(clk_pixel),.wr_rst_n(stream_rst_n_byte),.rd_rst_n(stream_rst_n_pixel),
-	 .wr_en(line_desc_wr&&!desc_full),.wr_data(line_desc_data),.full(desc_full),
-	 .rd_en(desc_pop),.rd_data(desc_data),.empty(desc_empty));
+	 .wr_en(line_desc_wr&&!desc_full),.wr_data(line_desc_data[LINE_DESC_BITS-1:0]),.full(desc_full),
+	 .rd_en(desc_pop),.rd_data(desc_data[LINE_DESC_BITS-1:0]),.empty(desc_empty));
 	reg [15:0] bytes_remaining;
 	reg [14:0] fifo_words_remaining;
 	reg        fifo_words_active;
@@ -436,6 +434,8 @@ module mipi_b2p_custom #(
 				word_total = (({1'b0, byte_total} +
 					(first_count == 4'd0 ? 17'd0 : 17'd8 - first_count) +
 					17'd7) >> 3) << 1;
+			else if (LANES == 2)
+				word_total = ({1'b0,byte_total} + 17'd3) >> 2;
 			else
 				word_total = (({1'b0, byte_total} + 17'd7) >> 3) << 1;
 			fifo_words_for_line = word_total[14:0];
@@ -591,17 +591,29 @@ module mipi_b2p_custom #(
 		end
 	end
 
-	FIFO_HS_MIPI_Top u_fifo(
-		.Data   (fifo_byte_word), //input [63:0] Data
-		.Reset  (!stream_rst_n_byte), //input Reset
-		.WrClk  (clk_byte), //input WrClk
-		.RdClk  (clk_pixel), //input RdClk
-		.WrEn   (fifo_wr_ready && fifo_block_wr && !fifo_full), //input WrEn
-		.RdEn   (fifo_rd_en), //input RdEn
-		.Q      (fifo_q), //output [31:0] Q
-		.Empty  (fifo_empty), //output Empty
-		.Full   (fifo_full) //output Full
-	);
+	generate if (LANES == 2) begin : g_fifo_32
+		// One 2048-byte BSRAM matches the two-lane 32-bit packed stream and
+		// leaves the other FIFO block available for the descriptor queue.
+		mipi_b2p_line_queue #(.ADDR_BITS(9), .DATA_WIDTH(32),
+		 .USE_BSRAM(1), .SYNC_READ(1)) u_fifo (
+		 .wr_clk(clk_byte), .rd_clk(clk_pixel),
+		 .wr_rst_n(stream_rst_n_byte), .rd_rst_n(stream_rst_n_pixel),
+		 .wr_en(fifo_wr_ready && fifo_block_wr && !fifo_full),
+		 .wr_data(fifo_byte_word[31:0]), .full(fifo_full),
+		 .rd_en(fifo_rd_en), .rd_data(fifo_q), .empty(fifo_empty));
+	end else begin : g_fifo_64
+		FIFO_HS_MIPI_Top u_fifo(
+			.Data   (fifo_byte_word), //input [63:0] Data
+			.Reset  (!stream_rst_n_byte), //input Reset
+			.WrClk  (clk_byte), //input WrClk
+			.RdClk  (clk_pixel), //input RdClk
+			.WrEn   (fifo_wr_ready && fifo_block_wr && !fifo_full), //input WrEn
+			.RdEn   (fifo_rd_en), //input RdEn
+			.Q      (fifo_q), //output [31:0] Q
+			.Empty  (fifo_empty), //output Empty
+			.Full   (fifo_full) //output Full
+		);
+	end endgenerate
 
 	reg frame_fault_byte;
 	always @(posedge clk_byte or negedge stream_rst_n_byte) begin
@@ -704,19 +716,42 @@ endmodule
 
 // Queue metadata until its corresponding pixel line is consumed. Registered
 // Gray pointers cross clocks; payload entries remain stable until popped.
-module mipi_b2p_line_queue #(parameter ADDR_BITS=2)(
+module mipi_b2p_line_queue #(parameter ADDR_BITS=2, DATA_WIDTH=20,
+ USE_BSRAM=0, SYNC_READ=0)(
  input wr_clk,rd_clk,wr_rst_n,rd_rst_n,wr_en,rd_en,
- input[19:0] wr_data,output[19:0] rd_data,output full,empty);
- reg[19:0] memory[0:(1<<ADDR_BITS)-1];
+ input[DATA_WIDTH-1:0] wr_data,output[DATA_WIDTH-1:0] rd_data,output full,empty);
  reg[ADDR_BITS:0] wp,rp,wg,rg;
  (* ASYNC_REG="TRUE" *) reg[ADDR_BITS:0] rm,rs,wm,ws;
  wire[ADDR_BITS:0] wn=wp+1'b1,rn=rp+1'b1;
  assign full=wg=={~rs[ADDR_BITS:ADDR_BITS-1],rs[ADDR_BITS-2:0]};
  assign empty=rg==ws;
- assign rd_data=memory[rp[ADDR_BITS-1:0]];
+ generate if (USE_BSRAM) begin : g_bram
+  wire[ADDR_BITS-1:0] read_address = (!SYNC_READ && rd_en && !empty) ?
+   rn[ADDR_BITS-1:0] : rp[ADDR_BITS-1:0];
+  wire[31:0] q;
+  localparam integer ADDRESS_LOW = DATA_WIDTH==32 ? 5 : 4;
+  wire[13:0] write_address = {{(14-ADDRESS_LOW-ADDR_BITS){1'b0}},
+   wp[ADDR_BITS-1:0], {ADDRESS_LOW{1'b0}}};
+  wire[13:0] read_physical = {{(14-ADDRESS_LOW-ADDR_BITS){1'b0}},
+   read_address, {ADDRESS_LOW{1'b0}}};
+  SDPB #(.READ_MODE(1'b0), .BIT_WIDTH_0(DATA_WIDTH),
+   .BIT_WIDTH_1(DATA_WIDTH), .RESET_MODE("ASYNC")) u_memory (
+   .DO(q), .CLKA(wr_clk), .CEA(wr_en && !full && wr_rst_n), .RESETA(1'b0),
+   .CLKB(rd_clk), .CEB(!SYNC_READ || (rd_en && !empty)),
+   .RESETB(!rd_rst_n), .OCE(1'b1), .BLKSELA(3'b000), .BLKSELB(3'b000),
+   .ADA(write_address | (DATA_WIDTH==32 ? 14'd15 : 14'd3)),
+   .ADB(read_physical), .DI({{(32-DATA_WIDTH){1'b0}},wr_data}));
+  assign rd_data = q[DATA_WIDTH-1:0];
+ end else begin : g_registers
+  reg[DATA_WIDTH-1:0] memory[0:(1<<ADDR_BITS)-1];
+  always @(posedge wr_clk)
+   if (wr_rst_n && wr_en && !full)
+    memory[wp[ADDR_BITS-1:0]] <= wr_data;
+  assign rd_data = memory[rp[ADDR_BITS-1:0]];
+ end endgenerate
  always @(posedge wr_clk or negedge wr_rst_n)
   if(!wr_rst_n)begin wp<=0;wg<=0;rm<=0;rs<=0;end
-  else begin rm<=rg;rs<=rm;if(wr_en&&!full)begin memory[wp[ADDR_BITS-1:0]]<=wr_data;wp<=wn;wg<=wn^(wn>>1);end end
+  else begin rm<=rg;rs<=rm;if(wr_en&&!full)begin wp<=wn;wg<=wn^(wn>>1);end end
  always @(posedge rd_clk or negedge rd_rst_n)
   if(!rd_rst_n)begin rp<=0;rg<=0;wm<=0;ws<=0;end
   else begin wm<=wg;ws<=wm;if(rd_en&&!empty)begin rp<=rn;rg<=rn^(rn>>1);end end

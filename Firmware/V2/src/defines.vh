@@ -97,6 +97,7 @@
 // Runtime MIPI commands may change this after startup. Auto LUT + blue noise
 // (D) remains implemented but is not currently exposed as a selectable mode.
 `define EPD_DEFAULT_MODE      4'h8
+`define MODE_PURE_LUT          4'hE
 
 // === Framebuffer pixel-state storage ===
 // Enabled: store four 12-bit states in three samples through the 16-bit VFB.
@@ -108,4 +109,4 @@
 // === DYFRC ===
 `define DEFAULT_MINDRV      2'd2    // Default DYFRC value (Caster CSR_MINDVR)
 
-`define VCOM_VOL            13'd1330 // 1310; 2250;
+`define VCOM_VOL            13'd1240 // 1310; 2250;

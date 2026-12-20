@@ -42,7 +42,7 @@ endmodule
 '''
     receiver = out / "gate_lp_rx.v"
     receiver.write_text(gate + wrapper, encoding="utf-8")
-run("vlog", "-sv", receiver, src / "tcon_regs.v",
+run("vlog", "-sv", "+incdir+" + str(src), receiver, src / "tcon_regs.v",
     "D:/Gowin/Gowin_V1.9.12_x64/IDE/simlib/gw1n/prim_sim.v", scripts / "test_lp_short.sv")
 log = run("vsim", "-c", "-onfinish", "exit", "work.test_lp_short", "-do", "run -all; quit -f")
 if "LP_SHORT_PASS" not in log:

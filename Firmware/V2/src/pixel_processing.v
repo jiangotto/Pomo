@@ -31,9 +31,12 @@ module pixel_processing (
 	input  wire [1:0]  sys_mode,              // SYS_CLEAR / SYS_NORMAL(GC16) / SYS_AUTO_LUT
 	input  wire [3:0]  active_mode,           // Global runtime display mode
 	input  wire [5:0]  al_framecnt,           // Auto LUT global frame counter
+	input  wire        autolut_start,         // Capture pending targets this frame
 	input  wire [9:0]  clear_frame_cnt,
 	output reg  [15:0] proc_bo,               // Pixel state writeback to framebuffer
-	output reg  [1:0]  proc_output            // EPD drive output
+	output reg  [1:0]  proc_output,           // EPD drive output
+	output reg         autolut_activity,
+	output reg         autolut_pending
 );
 
 	// Pixel state: 16bits
@@ -52,8 +55,6 @@ module pixel_processing (
 	localparam FASTG_B2G_FRAMES = 6'd2;
 	localparam FASTG_W2G_FRAMES = 6'd2;
 	localparam FASTG_SETTLE_FRAMES = 6'd5;
-
-	localparam AUTOLUT_HOLDOFF_FRAMES = 6'd62;
 
 	wire [3:0] pixel_prev = proc_bi[3:0];
 
@@ -91,35 +92,14 @@ module pixel_processing (
 		(pixel_prev == 4'd13) ? 6'd9 :
 		(pixel_prev == 4'd14) ? 6'd9 : 6'd9;
 
-	// In auto LUT mode:
-	// Bit 11-10: Stage
-	// In MONO stage:
-	// Bit 9-4: Frame counter
-	// Bit 3-2: Dynamic frame rate cap
-	// Bit 1: Reserved, keep at 0
-	// Bit 0: Previous frame pixel value (0 black 1 white)
-	// In DONE/HOLD stage:
-	// Bit 9-4: Frame counter
-	// Bit 3-0: Last pixel value
-	// In GREY stage:
-	// Bit 9-8: Reserved
-	// Bit 7-4: Source pixel value
-	// Bit 3-0: Target pixel value
-	// Auto LUT mode is a hybrid between fast mono mode and dithered LUT mode.
-	// The update process of each pixel is divided into 4 stages:
-	localparam STAGE_DONE = 2'd0; // Screen already settled. No operation
-	localparam STAGE_MONO = 2'd1; // Driving to mono (same as fast mono mode)
-	localparam STAGE_HOLD = 2'd2; // Hold off (wait before start driving greyscale)
-	localparam STAGE_GREY = 2'd3; // Driving to greyscale (non-cancellable)
-	// When change is detected on the DONE pixel, it kicks off the update process
-	// immediately similar to the fast mono mode, entering the MONO stage.
-	// Once the mono update is done, it enters the HOLD stage.
-	// If changes are detected during HOLD stage, it goes back to the MONO stage.
-	// If the HOLD stage times out (means no changes are ever detected) and global
-	// greyscale counter is at 1 (next round starts the next frame), it updates
-	// The source and destination colors and enters GREY stage.
-	// In the GREY stage it follows the waveform LUT to drive the screen. Once
-	// that's done it goes back to the DONE stage.
+	// In Auto LUT, DONE carries the current or pending target. Bit 9
+	// marks a pending update, with the actual binary source in bit 8.
+	// MONO uses the frame and reversal timers; GREY stores the frozen
+	// source [7:4] and target [3:0] for the shared LUT phase counter.
+	localparam STAGE_DONE = 2'd0;
+	localparam STAGE_MONO = 2'd1;
+	localparam STAGE_HOLD = 2'd2; // Fast grey only
+	localparam STAGE_GREY = 2'd3;
 
 	// In manual LUT mode:
 	// Bit 13-10: Source pixel value
@@ -167,6 +147,11 @@ module pixel_processing (
 
 	wire [3:0] proc_vinnd = proc_pixel;
 
+	wire autolut_pending_state = proc_bi[9];
+	wire autolut_binary_bit = proc_bi[8];
+	wire [3:0] autolut_binary_src = {4{autolut_binary_bit}};
+	wire pixel_prev_binary = (pixel_prev == 4'h0 || pixel_prev == 4'hF);
+
 	`define NO_DRIVE     2'b00
 	`define DRIVE_BLACK  2'b01
 	`define DRIVE_WHITE  2'b10
@@ -178,73 +163,77 @@ module pixel_processing (
 		// safe default — prevent latches
 		proc_output = `NO_DRIVE;
 		proc_bo     = proc_bi;
+		autolut_activity = 1'b0;
+		autolut_pending = 1'b0;
 
 		case (active_mode)
+		`MODE_PURE_LUT: begin
+			// The shared phase counter gives the whole screen one start
+			// and end boundary. Keep both endpoints for all LUT phases.
+			if (pixel_stage == STAGE_GREY)
+				proc_output = proc_lut_rd;
+			if (al_framecnt == 0) begin
+				// The last phase can drive the old transition while
+				// capturing its completed target as the next source.
+				if (pixel_prev != proc_vin)
+					proc_bo = {active_mode, STAGE_GREY, 2'b0, pixel_prev, proc_vin};
+				else
+					proc_bo = {active_mode, STAGE_DONE, 6'd0, pixel_prev};
+			end
+		end
 		MODE_AUTO_LUT_NO_DITHER,
 		MODE_AUTO_LUT_BLUE_NOISE: begin
-			if (pixel_stage == STAGE_MONO) begin
-				if ((proc_vinnd[3] != pixel_prev[0]) && (pixel_mindrv == 2'd0)) begin
-					proc_output = drive_towards_input;
-					proc_bo = proc_vinnd[3] ?
-						{proc_bi[15:10], pixel_framecnt_2w, `DEFAULT_MINDRV, 2'd1} :
-						{proc_bi[15:10], pixel_framecnt_2b, `DEFAULT_MINDRV, 2'd0};
-				end
-				else begin
+			case (pixel_stage)
+			STAGE_MONO: begin
+				if (proc_vinnd[3] != pixel_prev[0] &&
+				    (pixel_framecnt == 0 || pixel_mindrv == 0)) begin
+					proc_output = proc_vinnd[3] ? `DRIVE_WHITE : `DRIVE_BLACK;
+					proc_bo = {active_mode, STAGE_MONO,
+						proc_vinnd[3] ?
+							(pixel_framecnt == 0 ? FASTM_B2W_FRAMES : pixel_framecnt_2w) :
+							(pixel_framecnt == 0 ? FASTM_W2B_FRAMES : pixel_framecnt_2b),
+						`DEFAULT_MINDRV, 1'b0, proc_vinnd[3]};
+					autolut_activity = 1'b1;
+				end else if (pixel_framecnt == 0) begin
+					proc_bo = {active_mode, STAGE_DONE, 1'b1, pixel_prev[0], 4'd0, proc_vin};
+				end else begin
 					proc_output = pixel_prev[0] ? `DRIVE_WHITE : `DRIVE_BLACK;
-					if (pixel_framecnt == 0) begin
-						proc_bo = {proc_bi[15:12], STAGE_HOLD, AUTOLUT_HOLDOFF_FRAMES - FASTM_B2W_FRAMES, {4{pixel_prev[0]}}};
-					end
-					else begin
-						proc_bo = {proc_bi[15:10], pixel_framecnt_dec, pixel_mindrv_dec, proc_bi[1:0]};
-					end
+					proc_bo = {proc_bi[15:10], pixel_framecnt_dec, pixel_mindrv_dec, proc_bi[1:0]};
 				end
 			end
-			else if (pixel_stage == STAGE_HOLD) begin
-				if (proc_vinnd[3] != pixel_prev[3]) begin
-					proc_output = drive_towards_input;
-					proc_bo = proc_vinnd[3] ?
-						{proc_bi[15:12], STAGE_MONO, FASTM_B2W_FRAMES, `DEFAULT_MINDRV, 2'd1} :
-						{proc_bi[15:12], STAGE_MONO, FASTM_W2B_FRAMES, `DEFAULT_MINDRV, 2'd0};
-				end
-				else begin
-					proc_output = `NO_DRIVE;
-					if (pixel_framecnt == 0) begin
-						if (al_framecnt == 0) begin
-							if (pixel_prev != proc_vin)
-								proc_bo = {proc_bi[15:12], STAGE_GREY, 2'b0, pixel_prev, proc_vin};
-							else
-								proc_bo = {proc_bi[15:12], STAGE_DONE, 6'd0, pixel_prev};
-						end
-						else begin
-							proc_bo = proc_bi;
-						end
-					end
-					else begin
-						proc_bo = {proc_bi[15:10], pixel_framecnt_dec, proc_bi[3:0]};
-					end
-				end
-			end
-			else if (pixel_stage == STAGE_GREY) begin
+			STAGE_GREY: begin
 				proc_output = proc_lut_rd;
-				if (al_framecnt == 0) begin
-					proc_bo = {proc_bi[15:12], STAGE_DONE, 6'd0, pixel_prev};
-				end
-				else begin
-					proc_bo = proc_bi;
+				if (al_framecnt == 0)
+					proc_bo = {active_mode, STAGE_DONE, 6'd0, pixel_prev};
+			end
+			STAGE_DONE: begin
+				autolut_pending = autolut_pending_state;
+				if (autolut_pending_state && proc_vinnd[3] != autolut_binary_bit) begin
+					proc_output = proc_vinnd[3] ? `DRIVE_WHITE : `DRIVE_BLACK;
+					proc_bo = {active_mode, STAGE_MONO,
+						proc_vinnd[3] ? FASTM_B2W_FRAMES : FASTM_W2B_FRAMES,
+						`DEFAULT_MINDRV, 1'b0, proc_vinnd[3]};
+					autolut_activity = 1'b1;
+				end else if (proc_vin != pixel_prev) begin
+					autolut_activity = 1'b1;
+					if (autolut_pending_state || (pixel_prev_binary && proc_vin[3] == pixel_prev[3])) begin
+						proc_bo = {active_mode, STAGE_DONE, 1'b1,
+							autolut_pending_state ? autolut_binary_bit : pixel_prev[3], 4'd0, proc_vin};
+					end else begin
+						proc_output = proc_vinnd[3] ? `DRIVE_WHITE : `DRIVE_BLACK;
+						proc_bo = {active_mode, STAGE_MONO,
+							proc_vinnd[3] ? fastg_g2w_frames : fastg_g2b_frames,
+							`DEFAULT_MINDRV, 1'b0, proc_vinnd[3]};
+					end
+				end else if (autolut_pending_state && autolut_start) begin
+					if (autolut_binary_src != pixel_prev)
+						proc_bo = {active_mode, STAGE_GREY, 2'b0, autolut_binary_src, pixel_prev};
+					else
+						proc_bo = {active_mode, STAGE_DONE, 6'd0, pixel_prev};
 				end
 			end
-			else if (pixel_stage == STAGE_DONE) begin
-				if (proc_vin[3:0] != pixel_prev[3:0]) begin
-					proc_output = drive_towards_input;
-					proc_bo = proc_vin[3] ?
-						{proc_bi[15:12], STAGE_MONO, fastg_g2w_frames, `DEFAULT_MINDRV, 2'd1} :
-						{proc_bi[15:12], STAGE_MONO, fastg_g2b_frames, `DEFAULT_MINDRV, 2'd0};
-				end
-				else begin
-					proc_output = `NO_DRIVE;
-					proc_bo = proc_bi;
-				end
-			end
+			default: begin end
+			endcase
 		end
 		MODE_FAST_MONO_NO_DITHER,
 		MODE_FAST_MONO_BLUE_NOISE: begin
@@ -370,7 +359,8 @@ module pixel_processing (
 			MODE_FAST_GREY:
 				proc_bo = {active_mode, STAGE_DONE, 6'd0, 2'b0, 2'b11};
 			MODE_AUTO_LUT_NO_DITHER,
-			MODE_AUTO_LUT_BLUE_NOISE:
+			MODE_AUTO_LUT_BLUE_NOISE,
+			`MODE_PURE_LUT:
 				proc_bo = {active_mode, STAGE_DONE, 6'd0, 4'hF};
 			default:
 				proc_bo = {MODE_FAST_MONO_NO_DITHER, 2'b0, 6'd0, 3'd0, 1'b1};

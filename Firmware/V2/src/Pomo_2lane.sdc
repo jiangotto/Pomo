@@ -13,5 +13,3 @@ set_clock_groups -asynchronous -group [get_clocks {lp_bit_clk}] -group [get_cloc
 
 # DHCEN's CE changes only at HS burst start/stop, not on every HS bit.
 set_false_path -to [get_pins {u_vin_mipi/u_mipi_rx_custom/u_hs_clock_enable/CE}]
-set_multicycle_path -from [get_pins {u_vin_mipi/u_pixel_converter/u_fifo/fifo_inst/reset_w_0_s0/Q u_vin_mipi/u_pixel_converter/u_fifo/fifo_inst/reset_w_1_s0/Q}] -setup -end 4
-set_multicycle_path -from [get_pins {u_vin_mipi/u_pixel_converter/u_fifo/fifo_inst/reset_w_0_s0/Q u_vin_mipi/u_pixel_converter/u_fifo/fifo_inst/reset_w_1_s0/Q}] -hold -end 3

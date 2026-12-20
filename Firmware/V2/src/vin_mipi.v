@@ -279,8 +279,7 @@ module vin_mipi (
 	// =========================================================================
 	mipi_dsi_rx_custom #(
 		.LANES    (`MIPI_RX_LANES),
-		// .CHECK_CRC(1), // Retained for re-enabling HS payload CRC16.
-		.CHECK_CRC(0), // Skip CRC validation; still consume both footer bytes.
+		.CHECK_CRC(1), // Validate HS payload CRC16, including during eye training.
 		.ACCEPT_GENERIC_LONG(`MIPI_RX_LANES == 2)
 	) u_mipi_protocol (
 		.reset_n   (rx_stream_rst_n),

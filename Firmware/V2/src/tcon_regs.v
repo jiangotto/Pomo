@@ -3,6 +3,7 @@
 // This source describes Open Hardware and is licensed under the CERN-OHL-S v2
 
 `timescale 1ns / 1ps
+`include "defines.vh"
 
 // Runtime TCON register map carried by DSI Generic Short Write, 2 parameters
 // (DT 0x23). The first parameter is the register address and the second is the
@@ -51,7 +52,8 @@ module tcon_regs (
 		input [3:0] mode;
 		begin
 			is_display_mode = (mode == 4'h8) || (mode == 4'hA) ||
-			                  (mode == 4'hB) || (mode == 4'hC);
+			                  (mode == 4'hB) || (mode == 4'hC) ||
+			                  (mode == `MODE_PURE_LUT);
 		end
 	endfunction
 

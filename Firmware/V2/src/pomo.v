@@ -96,6 +96,14 @@ module pomo (
 	localparam SCAN_COUNT_WIDTH = $clog2(VFP + VSYNC + VBP + VACT);
 	reg [SCAN_COUNT_WIDTH-1:0] scan_v_cnt;
 	reg [5:0]  al_framecnt;
+	wire start_pure_lut;
+	wire auto_lut_mode;
+	localparam [5:0] AUTOLUT_QUIET_FRAMES = 6'd60;
+	reg [5:0] autolut_quiet;
+	reg autolut_running, autolut_start;
+	reg frame_autolut_activity, frame_autolut_pending;
+	wire pixel_autolut_activity, pixel_autolut_pending;
+	reg s4_active;
 
 	always @(posedge clk) begin
 		if (rst) begin
@@ -103,13 +111,11 @@ module pomo (
 			frame_first_line <= 1'b0;
 			vsync_just_hit   <= 1'b0;
 			scan_v_cnt       <= 0;
-			al_framecnt      <= lut_last_phase;
 		end else if (!sys_ready_clk) begin
 			frame_valid      <= 1'b0;
 			frame_first_line <= 1'b0;
 			vsync_just_hit   <= 1'b0;
 			scan_v_cnt       <= 0;
-			al_framecnt      <= lut_last_phase;
 		end else begin
 			vsync_just_hit <= vin_vsync_rise;
 
@@ -117,10 +123,6 @@ module pomo (
 				frame_valid      <= 1'b0;
 				frame_first_line <= 1'b1;
 				scan_v_cnt       <= 0;
-				if (al_framecnt == 6'd0)
-					al_framecnt <= lut_last_phase;
-				else
-					al_framecnt <= al_framecnt - 6'd1;
 			end else if ((frame_first_line && vin_hsync_rise) || (vsync_just_hit && vin_hsync)) begin
 				frame_valid      <= sys_ready_clk;
 				frame_first_line <= 1'b0;
@@ -140,6 +142,55 @@ module pomo (
 				frame_valid      <= 1'b0;
 				frame_first_line <= 1'b0;
 			end
+		end
+	end
+
+	// Collect flags only for pixels scanned in the current input frame.
+	// A capture frame arms pending pixels; the following frame is phase 0.
+	always @(posedge clk) begin
+		if (rst || !sys_ready_clk || !auto_lut_mode) begin
+			autolut_quiet <= 0;
+			autolut_running <= 0;
+			autolut_start <= 0;
+			frame_autolut_activity <= 0;
+			frame_autolut_pending <= 0;
+		end else if (vin_vsync_rise) begin
+			frame_autolut_activity <= 0;
+			frame_autolut_pending <= 0;
+			autolut_start <= 0;
+			if (autolut_running) begin
+				if (!autolut_start && al_framecnt == 0)
+					autolut_running <= 0;
+			end else if (frame_autolut_activity) begin
+				autolut_quiet <= 0;
+			end else if (frame_autolut_pending && autolut_quiet == AUTOLUT_QUIET_FRAMES - 1'b1) begin
+				autolut_start <= 1;
+				autolut_running <= 1;
+				autolut_quiet <= 0;
+			end else if (autolut_quiet < AUTOLUT_QUIET_FRAMES - 1'b1) begin
+				autolut_quiet <= autolut_quiet + 1'b1;
+			end
+		end else if (frame_valid && s4_active) begin
+			frame_autolut_activity <= frame_autolut_activity || pixel_autolut_activity;
+			frame_autolut_pending <= frame_autolut_pending || pixel_autolut_pending;
+		end
+	end
+
+	always @(posedge clk) begin
+		if (rst || !sys_ready_clk)
+			al_framecnt <= lut_last_phase;
+		else if (vin_vsync_rise) begin
+			if (auto_lut_mode) begin
+				if (!autolut_running || autolut_start)
+					al_framecnt <= lut_last_phase;
+				else if (al_framecnt != 0)
+					al_framecnt <= al_framecnt - 1'b1;
+			end else if (start_pure_lut)
+				al_framecnt <= 0;
+			else if (al_framecnt == 0)
+				al_framecnt <= lut_last_phase;
+			else
+				al_framecnt <= al_framecnt - 1'b1;
 		end
 	end
 
@@ -247,9 +298,23 @@ module pomo (
 		input [3:0] mode;
 		begin
 			is_display_mode = (mode == 4'h8) || (mode == 4'hA) ||
-			                  (mode == 4'hB) || (mode == 4'hC);
+			                  (mode == 4'hB) || (mode == 4'hC) ||
+			                  (mode == `MODE_PURE_LUT);
 		end
 	endfunction
+
+	assign start_pure_lut = (init_state == INIT_CLEARING) &&
+		(clear_frame_cnt == `CLEAR_FRAMES) &&
+		(active_mode == `MODE_PURE_LUT) && (requested_mode == active_mode);
+	assign auto_lut_mode = (init_state == INIT_NORMAL) &&
+		(active_mode == 4'hC || active_mode == 4'hD);
+
+	// Freeze the mode through the final LUT phase. A control that does
+	// not reset the video domain can take effect at the next boundary.
+	wire pure_lut_running = (init_state == INIT_NORMAL) &&
+		(active_mode == `MODE_PURE_LUT);
+	wire can_restart = !pure_lut_running || (vin_vsync_rise && al_framecnt == 0);
+	reg reinit_pending;
 
 	always @(posedge clk) begin
 		if (rst) begin
@@ -257,6 +322,7 @@ module pomo (
 			clear_frame_cnt <= 0;
 			requested_mode  <= `EPD_DEFAULT_MODE;
 			active_mode     <= `EPD_DEFAULT_MODE;
+			reinit_pending  <= 1'b0;
 		end else begin
 			if (mode_cmd_valid && is_display_mode(mode_cmd_value))
 				requested_mode <= mode_cmd_value;
@@ -265,12 +331,21 @@ module pomo (
 				// A PMIC power cycle always restarts the normal clear sequence.
 				init_state      <= INIT_IDLE;
 				clear_frame_cnt <= 0;
-			end else if (reinit_cmd_valid) begin
-				// Preserve requested_mode, but restart the complete initialization
-				// clear at the next clean input-frame boundary.
-				init_state      <= INIT_IDLE;
+				reinit_pending  <= 1'b0;
+			end else if ((reinit_cmd_valid || reinit_pending) && can_restart) begin
+				// A deferred Pure LUT reinit is already at a frame boundary.
+				if (pure_lut_running) begin
+					active_mode <= requested_mode;
+					init_state  <= INIT_CLEARING;
+				end else begin
+					init_state  <= INIT_IDLE;
+				end
 				clear_frame_cnt <= 0;
-			end else case (init_state)
+				reinit_pending  <= 1'b0;
+			end else begin
+				if (reinit_cmd_valid)
+					reinit_pending <= 1'b1;
+				case (init_state)
 				INIT_IDLE: begin
 					if (sys_ready_clk && vin_vsync_rise) begin
 						active_mode <= requested_mode;
@@ -291,13 +366,14 @@ module pomo (
 					end
 				end
 				INIT_NORMAL: begin
-					if (vin_vsync_rise && (requested_mode != active_mode)) begin
+					if (vin_vsync_rise && can_restart && (requested_mode != active_mode)) begin
 						active_mode <= requested_mode;
 						init_state <= INIT_CLEARING;
 						clear_frame_cnt <= 0;
 					end
 				end
-			endcase
+				endcase
+			end
 		end
 	end
 
@@ -463,7 +539,6 @@ module pomo (
 	// Stage 4 — pixel_processing 
 	// ============================================================
 
-	reg        s4_active;
 	reg [15:0] s4_bi_pixel;
 	reg [3:0]  s4_vin_pixel;
 	reg [3:0]  s4_proc_vin;
@@ -510,6 +585,9 @@ module pomo (
 		.proc_lut_rd(proc_lut_rd),
 		.proc_output(proc_output),
 		.al_framecnt(al_framecnt),
+		.autolut_start(autolut_start),
+		.autolut_activity(pixel_autolut_activity),
+		.autolut_pending(pixel_autolut_pending),
 		.clear_frame_cnt(clear_frame_cnt)
 	);
 

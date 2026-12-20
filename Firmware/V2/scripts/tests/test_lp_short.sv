@@ -19,7 +19,8 @@ module test_lp_short;
         .sp_en(1'b0),.ecc_ok(1'b0),.dt(6'd0),.wc(16'd0),
         .lut_select_autolut(1'b0), .lp_sp_en(sp),.lp_dt(dt),.lp_wc(wc),
         .mode_write(mode_write),.mode_value(mode_value),
-        .lut_command_valid(),.lut_command(),.lut_value(),.panel_power(),.reinit_request());
+        .lut_command_valid(),.lut_command(),.lut_value(),.panel_power(),.reinit_request(),
+        .hs_control_accepted());
     always @(posedge clk) if(sp) commands=commands+1;
     always @(posedge pixel_clk or negedge pixel_rst_n)
         if(!pixel_rst_n) mode<=8;
@@ -66,8 +67,10 @@ module test_lp_short;
         // A long packet and its payload must never become short commands.
         enter();header(24'h000429);header(24'h0c5023);leave();
         if(commands!=3)$fatal(1,"invalid packet accepted");
-        enter();header(24'h0b5023);leave();
+        enter();header(24'h0e5023);leave();
         if(commands!=4)$fatal(1,"receiver did not recover after ignored packet");
+        repeat(16)@(negedge pixel_clk);
+        if(mode!=14)$fatal(1,"Pure LUT mode command lost");
         // Truncated byte + exit Mark is not a complete packet.
         enter();octet(8'h23);symbol(1);symbol(0);leave();
         if(commands!=4)$fatal(1,"truncated packet accepted");

@@ -334,8 +334,28 @@ module test_lut_pixel_fifo;
         // Every first-beat alignment, including an empty/full first beat.
         for(line_no=0;line_no<100;line_no=line_no+1)begin
             line((line_no<25)?3600:3*((line_no%40)+1),line_no%5);
-            repeat(12)@(negedge b);
         end
+        // A split next header can arrive with payload in the very next beat,
+        // without an empty cycle that closes the previous packet first.
+        @(negedge b);
+        av=1;wc=9;payload=0;dv=4'hf;
+        for(k=0;k<4;k=k+1)payload[k*8+:8]=sample(sent+k);
+        sent=sent+9;
+        @(negedge b);
+        av=0;payload=0;dv=4'hf;
+        for(k=0;k<4;k=k+1)payload[k*8+:8]=sample(sent-9+k+4);
+        @(negedge b);
+        av=0;payload=0;dv=4'h1;
+        payload[7:0]=sample(sent-9+8);
+        @(negedge b);
+        av=1;wc=6;payload=0;dv=4'hf;
+        for(k=0;k<4;k=k+1)payload[k*8+:8]=sample(sent+k);
+        sent=sent+6;
+        @(negedge b);
+        av=0;payload=0;dv=4'h3;
+        for(k=0;k<2;k=k+1)payload[k*8+:8]=sample(sent-6+k+4);
+        @(negedge b);
+        dv=0;
         repeat(500)@(negedge b);
         if(fault || received*3!=sent)$fatal(1,"pixel count/fault received=%0d sentbytes=%0d fault=%b",received,sent,fault);
         $display("PIXEL_FIFO_PASS pixels=%0d",received);$finish;

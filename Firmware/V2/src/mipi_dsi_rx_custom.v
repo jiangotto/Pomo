@@ -69,15 +69,40 @@ module mipi_dsi_rx_custom #(
 		input [63:0] bytes;
 		input [3:0] byte_count;
 		integer byte_index;
-		reg [15:0] crc_work;
-		begin
-			crc_work = crc_in;
-			for (byte_index = 0; byte_index < 8; byte_index = byte_index + 1)
-				if (byte_index < byte_count)
-					crc_work = crc16_byte(crc_work,
-						bytes[byte_index*8 +: 8]);
-			crc16_bytes = crc_work;
-		end
+        reg [15:0] prefix [0:8];
+        begin
+            prefix[0] = crc_in;
+            for (byte_index = 0; byte_index < 8; byte_index = byte_index + 1)
+                prefix[byte_index+1] = crc16_byte(prefix[byte_index],
+                    bytes[byte_index*8 +: 8]);
+            // Select once after the polynomial network, rather than adding
+            // a conditional mux between every pair of byte calculations.
+            // Narrow parsers can consume only two/four bytes per word.
+            // Do not retain selectors for the unused eight-byte network.
+            if (LANES == 1) case (byte_count)
+                0: crc16_bytes = prefix[0];
+                1: crc16_bytes = prefix[1];
+                default: crc16_bytes = prefix[2];
+            endcase
+            else if (LANES == 2) case (byte_count)
+                0: crc16_bytes = prefix[0];
+                1: crc16_bytes = prefix[1];
+                2: crc16_bytes = prefix[2];
+                3: crc16_bytes = prefix[3];
+                default: crc16_bytes = prefix[4];
+            endcase
+            else case (byte_count)
+                0: crc16_bytes = prefix[0];
+                1: crc16_bytes = prefix[1];
+                2: crc16_bytes = prefix[2];
+                3: crc16_bytes = prefix[3];
+                4: crc16_bytes = prefix[4];
+                5: crc16_bytes = prefix[5];
+                6: crc16_bytes = prefix[6];
+                7: crc16_bytes = prefix[7];
+                default: crc16_bytes = prefix[8];
+            endcase
+        end
 	endfunction
 
 	function [7:0] header_ecc;
@@ -165,49 +190,24 @@ module mipi_dsi_rx_custom #(
 			reg [3:0] available,take,crc_take;
 			reg [15:0] crc_next;
 			reg header_good;
-            // Payload_remaining already counts payload bytes. Retain
-            // only the one/two trailing CRC bytes separately.
+            // Header-tail CRC and subsequent-word CRC are mutually exclusive.
+            // Share the polynomial network instead of synthesizing it twice.
+            wire [31:0] header_word = {8'd0,header_prefix} | (ordered_word << (header_count*8));
+            wire [31:0] header_tail = ordered_word >> ((4-header_count)*8);
+            wire [1:0] header_available = BYTES + header_count - 4;
+            wire [3:0] header_crc_count = (header_available == 3 && header_word[23:8] == 0)
+                ? 4'd2 : {2'd0,header_available};
+            // Payload length already tracks the bytes in flight. Only the
+            // one/two trailing CRC bytes need a separate retained count.
             reg [1:0] crc_tail_remaining;
             wire crc_finishing = state == ST_CRC ||
                 (state == ST_PAYLOAD && payload_remaining <= BYTES-2);
             wire [3:0] word_crc_count = state == ST_CRC ? {2'd0,crc_tail_remaining} :
                 (payload_remaining <= BYTES-2 ? {1'b0,payload_remaining[2:0]}+4'd2 : BYTES);
-
-            // Run one fixed-width CRC network. At a header, prepend zero
-            // bytes and undo their effect in the initial seed. At a footer,
-            // append zeros: a valid CRC residue stays zero, and a nonzero
-            // residue cannot become zero under this invertible transform.
-            wire crc_at_header=state==ST_HEADER;
-            wire [31:0] header_word={8'd0,header_prefix}|(ordered_word<<(header_count*8));
-            wire [31:0] header_tail=ordered_word>>((4-header_count)*8);
-            wire [3:0] header_available=BYTES+header_count-4;
-            wire [3:0] header_crc_count=({1'b0,header_word[23:8]}+17'd2<header_available)
-                ?header_word[11:8]+4'd2:header_available;
-            wire [31:0] header_crc_word=header_tail<<((BYTES-header_crc_count)*8);
-            reg [15:0] header_seed;
-            always @* begin
-                if(LANES==1) case(header_crc_count)
-                    0:header_seed=16'hf321;
-                    1:header_seed=16'h3078;
-                    default:header_seed=16'hffff;
-                endcase
-                else if(LANES==2) case(header_crc_count)
-                    0:header_seed=16'hec2a;
-                    1:header_seed=16'h8eb4;
-                    2:header_seed=16'hf321;
-                    3:header_seed=16'h3078;
-                    default:header_seed=16'hffff;
-                endcase
-                else header_seed=16'hffff;
-            end
-            wire [15:0] crc_chain[0:BYTES];
-            assign crc_chain[0]=crc_at_header?header_seed:crc_reg;
-            for(genvar crc_byte_index=0;crc_byte_index<BYTES;crc_byte_index=crc_byte_index+1)begin:g_crc_fixed
-                wire [7:0] b=crc_at_header?header_crc_word[crc_byte_index*8+:8]:
-                    (crc_byte_index<word_crc_count?ordered_word[crc_byte_index*8+:8]:8'd0);
-                assign crc_chain[crc_byte_index+1]=crc16_byte(crc_chain[crc_byte_index],b);
-            end
-            wire [15:0] fixed_crc=crc_chain[BYTES];
+            wire crc_at_header = state == ST_HEADER;
+            wire [15:0] shared_crc = crc16_bytes(crc_at_header ? 16'hffff : crc_reg,
+                {32'd0,crc_at_header ? header_tail : ordered_word},
+                crc_at_header ? header_crc_count : word_crc_count);
 
 			always @(posedge clk_word or negedge reset_n) begin
 				if(!reset_n || !ready)begin
@@ -221,7 +221,7 @@ module mipi_dsi_rx_custom #(
 					long_packet_done<=0;payload_crc_ok<=0;
                     if(state==ST_PAYLOAD || state==ST_CRC)begin
                         crc_take=word_crc_count;
-                        crc_next=(CHECK_CRC!=0)?fixed_crc:crc_reg;
+                        crc_next=(CHECK_CRC!=0)?shared_crc:crc_reg;
                         crc_reg<=crc_next;
                         if(crc_finishing)begin
                             crc_tail_remaining<=0;
@@ -250,7 +250,7 @@ module mipi_dsi_rx_custom #(
 								take=(completed_header[23:8]<available)?completed_header[11:8]:available;
 								if((completed_header[5:0]==ref_dt)||(ACCEPT_GENERIC_LONG && completed_header[5:0]==6'h29))begin payload<=after_header;payload_dv<=valid_mask8(take);end
 								crc_take=({1'b0,completed_header[23:8]}+17'd2<available)?completed_header[11:8]+2:available;
-								crc_next=(CHECK_CRC!=0)?fixed_crc:16'hffff;
+								crc_next=(CHECK_CRC!=0)?shared_crc:16'hffff;
 								crc_reg<=crc_next;
 								crc_tail_remaining<=completed_header[9:8]+2-crc_take;
 								payload_remaining<=completed_header[23:8]-take;
