@@ -465,10 +465,15 @@ module pomo (
 		wire [7:0] s2_vin_linear = {s2_vin_pixel, 4'b0};
 		wire       s3_dith_1b;
 		wire [3:0] s3_dith_4b;
+		// The shared noise ROM is only consumed by the two dithered modes.
+		// Keep it clocked for a whole frame so its two-stage read pipeline is
+		// warm before the first active pixel; disable it in every other mode.
+		wire dither_enable = (active_mode == 4'hA) || (active_mode == 4'hD);
 
 		blue_noise_dithering #(.INPUT_IS_Y4(1)) u_dith (
 			.clk     (clk),
 			.rst     (rst),
+			.en      (dither_enable),
 			.vin     (s2_vin_linear),
 			.vout_1b (s3_dith_1b),
 			.vout_4b (s3_dith_4b),
@@ -524,13 +529,19 @@ module pomo (
 			wvfm_src_local_counter : wvfm_src_global_counter;
 	wire [3:0] wvfm_tgt = wvfm_bi[3:0];
 	assign ram_addr_rd = {wvfm_fseq, wvfm_tgt, wvfm_src};
+	wire [3:0] s3_pixel_mode = s3_bi_pixel[15:12];
+	// Only LUT modes C/D/E consume proc_lut_rd, and only in their grey phase.
+	// Encoding 11xx minus F selects those modes directly from the stored state.
+	wire s3_lut_read_en = s3_active && s3_bi_pixel[15] && s3_bi_pixel[14] &&
+		!(s3_bi_pixel[13] && s3_bi_pixel[12]) &&
+		s3_bi_pixel[11] && s3_bi_pixel[10];
 
 	wvfmlut u_wcfmlut (
 		.wr_clk(lut_wr_clk), .wr_en(lut_wr_en),
 		.wr_addr(lut_wr_addr), .wr_data(lut_wr_data),
 		.clk    (clk),
 		.rst    (rst),
-		.en     (s3_active),
+		.en     (s3_lut_read_en),
 		.addr   (ram_addr_rd),
 		.dout   (s4_lut_rd)
 	);
@@ -547,7 +558,6 @@ module pomo (
 	// original pixel is retained separately because Auto-LUT also needs the
 	// undithered input.  This moves the mode/dither mux out of the long pixel
 	// state-machine path without adding a pipeline cycle.
-	wire [3:0] s3_pixel_mode = s3_bi_pixel[15:12];
 	wire       s3_use_dither_1b = (s3_pixel_mode == 4'hA);
 	wire       s3_use_dither_4b =
 		(s3_bi_pixel[15:14] == 2'b01) || (s3_pixel_mode == 4'hD);

@@ -23,6 +23,7 @@
 module blue_noise_dithering #(parameter INPUT_IS_Y4 = 0) (
 	input  wire       clk,
 	input  wire       rst,
+	input  wire       en,
 	input  wire [7:0] vin,
 	output reg        vout_1b,
 	output reg  [3:0] vout_4b,
@@ -37,7 +38,7 @@ module blue_noise_dithering #(parameter INPUT_IS_Y4 = 0) (
 		.dout  (bn_data),
 		.clk   (clk),
 		.oce   (1'b1),
-		.ce    (1'b1),
+		.ce    (en),
 		.reset (rst),
 		.ad    (bn_addr[11:0])
 	);
