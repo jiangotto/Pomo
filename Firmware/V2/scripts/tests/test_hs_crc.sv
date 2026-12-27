@@ -20,17 +20,17 @@ module test_hs_crc;
  wire rs,rl,ra,rk,rdone,rcrc;
  wire [7:0] recc; wire [15:0] rw,rsw; wire [1:0] rv; wire [5:0] rd,rsd;
  wire [N*16-1:0] rp; wire [N*2-1:0] rm;
- parser_reference #(.LANES(N),.CHECK_CRC(CRC_CHECK),.ACCEPT_GENERIC_LONG(1)) r(
+ parser_reference #(.LANES(N),.CHECK_CRC(CRC_CHECK)) r(
  .reset_n(rst),.clk_word(clk),.ready(ready),.ref_dt(refdt),.data_in(data),
  .sp_en(rs),.lp_en(rl),.lp_av_en(ra),.ecc_ok(rk),.ecc(recc),.wc(rw),.vc(rv),.dt(rd),
  .sp_wc(rsw),.sp_dt(rsd),.payload(rp),.payload_dv(rm),.long_packet_done(rdone),.payload_crc_ok(rcrc));
- mipi_dsi_rx_custom #(.LANES(N),.CHECK_CRC(CRC_CHECK),.ACCEPT_GENERIC_LONG(1)) c(.reset_n(rst),.clk_word(clk),.ready(ready),.ref_dt(refdt),.data_in(data),.sp_en(cs),.lp_en(cl),.lp_av_en(ca),.ecc_ok(ck),.ecc(ce),.wc(cw),.vc(cv),.dt(cd),.sp_wc(sw),.sp_dt(sd),.payload(cp),.payload_dv(cm),.long_packet_done(done),.payload_crc_ok(crcok));
+ mipi_dsi_rx_custom #(.LANES(N),.CHECK_CRC(CRC_CHECK)) c(.reset_n(rst),.clk_word(clk),.ready(ready),.ref_dt(refdt),.data_in(data),.sp_en(cs),.lp_av_en(ca),.ecc_ok(ck),.ecc(ce),.wc(cw),.vc(cv),.dt(cd),.sp_wc(sw),.sp_dt(sd),.payload(cp),.payload_dv(cm),.long_packet_done(done),.payload_crc_ok(crcok));
  always #5 clk=~clk;
  integer caseid=-1,cycle=0,k;
  always @(posedge clk) begin
  cycle=cycle+1; #1;
  if(rst && ready)begin
- if({cs,cl,ca,ck,ce,cw,cv,cd,sw,sd,cp,cm,done,crcok} !== {rs,rl,ra,rk,recc,rw,rv,rd,rsw,rsd,rp,rm,rdone,rcrc})
+ if({cs,ca,ck,ce,cw,cv,cd,sw,sd,cp,cm,done,crcok} !== {rs,ra,rk,recc,rw,rv,rd,rsw,rsd,rp,rm,rdone,rcrc})
  $fatal(1,"CRC sharing mismatch N=%0d case=%0d cycle=%0d",N,caseid,cycle);
  end
  end
@@ -70,6 +70,7 @@ module test_hs_crc;
  header(6'h23,16'h0c50,0,0);
  lp(t%73,6'h19,0,0);
  lp(t%67,6'h29,t%4,t%13==0);
+ lp(t%73,6'h3e,0,0);
  lp((t*3)%190,6'h3e,0,t%17==0);
  end
  if(t%7==0)stream[len-1]=stream[len-1]^1;

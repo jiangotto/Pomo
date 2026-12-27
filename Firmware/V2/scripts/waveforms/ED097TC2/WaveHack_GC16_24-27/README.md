@@ -16,7 +16,7 @@
 驱动码由 `(Bit 1 << 1) | Bit 0` 合成，`01` 驱动黑，`10` 驱动白。
 四种码必须完整保留：`00` 公共电压、`01` 负压/驱黑、`10` 正压/驱白、`11` 高阻 Hi-Z。公共电压通常约 -1.5 V，负压/正压通常约 -15 V/+15 V，具体取决于面板电源和 VCOM。
 原始数据有 256 个 `11`，全部位于最后一个周期，因此第 38 周期是完整的高阻帧（64 个 `FF`），仍属于 39 周期波形，不能作为结束标记。
-之前转换脚本错误地把 `11` 改成 `00`；现已修正，并从 `source_data.csv` 重新生成 MI/CSV。使用旧导出数据时需重新生成上传文件。
+之前转换脚本错误地把 `11` 改成 `00`；现已修正，并从 `source_data.csv` 重新生成 MI/CSV。使用旧导出数据时需重新生成 MI/CSV。
 
 BRAM 字节地址：`(phase << 6) | (target << 2) | (source >> 2)`。
 字节内 2 bit 字段的位移：`2 * (source & 3)`。
@@ -33,13 +33,7 @@ python Firmware/V2/scripts/converters/wavehack_to_mi.py Firmware/V2/scripts/wave
 
 ## 在 V2 启用
 
-当前 V2 可直接在线上传，无需重新生成 pROM IP。在仓库根目录执行：
-
-```powershell
-python Firmware/V2/scripts/transport/lut_upload.py Firmware/V2/scripts/waveforms/ED097TC2/WaveHack_GC16_24-27/gc16.mi --frames 39 --select-autolut -o tmp/gc16-upload.dts
-```
-
-将生成的命令序列交给主机驱动发送。协议和运行时切换方法见 [LUT 上传说明](../../../docs/LUT_UPLOAD.md)。默认纯黑白模式 8 不读取这份灰阶 LUT；`--select-autolut` 会附加模式 C 选择命令。转换文件本身没有修改当前上电默认波形或面板时序。
+运行期 MIPI LUT 上传已移除，V2 始终使用位流内置波形。若要启用这份 39 帧灰阶表，需将 `gc16.mi` 更新到 `Gowin_SDPB_LUT16` IP 的初始化配置、设置 `LUT_FRAMES=39`，重新生成 IP 并综合新位流。默认纯黑白模式 8 不读取灰阶 LUT；位流中的显示模式仍可运行时切换。转换文件本身没有修改当前上电默认波形或面板时序。
 
 转换验证覆盖全部 9984 个驱动状态、CSV/MI 往返及零填充；尚未进行屏幕实测。
 周期长度取决于屏幕扫描时序，格式转换不等同于验证原采样时序与当前面板配置一致。

@@ -14,7 +14,7 @@
    $("fileName").textContent=data?name:"未打开文件";
    $("dirty").textContent=dirty?"● 未保存":"";
    document.title=(dirty?"* ":"")+(data?name+" · ":"")+"MI 波形编辑器";
-   for(const id of ["save","saveAs","dts","frames","packetDelay"])$(id).disabled=!data||busy;
+   for(const id of ["save","saveAs"])$(id).disabled=!data||busy;
    for(const b of document.querySelectorAll("[data-drive]"))b.disabled=!data||busy;
    $("undo").disabled=busy||!undo.length;$("redo").disabled=busy||!redo.length;
    $("new").disabled=busy;$("open").disabled=busy;
@@ -30,11 +30,6 @@
    $("selection").textContent=n===1?`${source(anchor.row)} → ${target(anchor.row)} · 第 ${anchor.phase+1} 帧 · ${codes[v]} ${meanings[v]}`:`已选 ${n} 格 · 第 ${p0+1}～${p1+1} 帧`;
    for(const b of document.querySelectorAll("[data-drive]"))b.setAttribute("aria-pressed",String(n===1 && +b.dataset.drive===v));
  }
- function playback() {
-   const value=$("frames").value;
-   let n=null;try{if(value!=="")n=Waveform.frames(value);}catch(e){$("error").textContent=e.message;}
-   for(const c of $("grid").querySelectorAll("[data-phase]"))c.classList.toggle("outside",n!==null && +c.dataset.phase>=n);
- }
  function table() {
    const html=['<table aria-label="源灰度到目标灰度的完整波形"><thead><tr><th>源 → 目标 / 帧</th>'];
    for(let p=0;p<64;p++)html.push(`<th data-phase="${p}">${p+1}</th>`);
@@ -47,7 +42,7 @@
      }
      html.push('</tr>');
    }
-   html.push('</tbody></table>');$("grid").innerHTML=html.join("");playback();select();
+   html.push('</tbody></table>');$("grid").innerHTML=html.join("");select();
  }
  function repaint(changes) {
    for(const [a] of changes) {
@@ -76,11 +71,11 @@
    to.push(changes);repaint(changes);message(back?"已撤销。":"已重做。");
  }
  function discard() {return !dirty||window.confirm("当前 MI 尚未保存，继续将丢弃这些修改。是否继续？");}
- function load(bytes,filename,handle=null,n=null,isNew=false) {
+ function load(bytes,filename,handle=null,isNew=false) {
    data=Waveform.image(bytes);saved=isNew?null:data.slice();name=filename;fileHandle=handle;
-   undo=[];redo=[];anchor={row:0,phase:0};extent={...anchor};$("frames").value=n??"";
+   undo=[];redo=[];anchor={row:0,phase:0};extent={...anchor};
    $("error").textContent="";table();update();
-   message(isNew?"新建波形：全部 64 帧均为 11 高阻，可直接编辑。":"已打开完整 MI；导出 DTS 前请填写播放帧数。");
+   message(isNew?"新建波形：全部 64 帧均为 11 高阻，可直接编辑。":"已打开完整 MI。");
  }
  async function action(fn) {
    if(busy)return;$("error").textContent="";
@@ -111,25 +106,11 @@
    }
    update();
  }
- async function exportDTS() {
-   const n=Waveform.frames($("frames").value),delay=Waveform.integer($("packetDelay").value,0,255,"数据包后延迟"),text=Waveform.encodeDTS(data,n,delay),filename=name.replace(/\.mi$/i,"")+"-init.dts";
-   if(window.showSaveFilePicker) {
-     const h=await window.showSaveFilePicker({suggestedName:filename,types:[{description:"RK3506 初始化 DTS 片段",accept:{"text/plain":[".dts"]}}]});
-     const w=await h.createWritable();await w.write(text);await w.close();
-   }else download(text,filename);
-   message(`已导出 ${n} 帧 LP 初始化 DTS；仅上传并提交波形，不切换显示模式。`);
- }
- $("new").onclick=()=>{if(!busy&&discard())load(new Uint8Array(4096).fill(255),"untitled.mi",null,1,true);};
+ $("new").onclick=()=>{if(!busy&&discard())load(new Uint8Array(4096).fill(255),"untitled.mi",null,true);};
  $("open").onclick=()=>action(open);
  $("file").onchange=()=>action(async()=>{const f=$("file").files[0];if(f)load(Waveform.parseMI(await f.text()),f.name);});
  $("save").onclick=()=>action(()=>save(false));$("saveAs").onclick=()=>action(()=>save(true));
- $("dts").onclick=()=>action(exportDTS);$("undo").onclick=()=>history(true);$("redo").onclick=()=>history(false);
- $("packetDelay").oninput=()=>{
-   $("error").textContent="";
-   try{const delay=Waveform.integer($("packetDelay").value,0,255,"数据包后延迟");$("delayHelp").textContent=`数据包累计等待约 ${(delay*256/1000).toFixed(2)} 秒。`;}
-   catch(e){$("delayHelp").textContent="";$("error").textContent=e.message;}
- };
- $("frames").oninput=()=>{$("error").textContent="";playback();};
+ $("undo").onclick=()=>history(true);$("redo").onclick=()=>history(false);
  for(const b of document.querySelectorAll("[data-drive]"))b.onclick=()=>apply(+b.dataset.drive);
  $("grid").onpointerdown=e=>{
    const c=e.target.closest("td[data-row]");if(!c||!data||busy||e.button!==0)return;
@@ -151,5 +132,5 @@
  });
  window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue="";}});
  update();
- if(window.INITIAL_B64)try{const initial=JSON.parse(atob(window.INITIAL_B64));if(initial)load(initial.bytes,initial.name,null,initial.frames);}catch(e){$("error").textContent=e.message;}
+ if(window.INITIAL_B64)try{const initial=JSON.parse(atob(window.INITIAL_B64));if(initial)load(initial.bytes,initial.name);}catch(e){$("error").textContent=e.message;}
 })();

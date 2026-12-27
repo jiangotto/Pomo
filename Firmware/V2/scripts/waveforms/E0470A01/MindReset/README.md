@@ -47,9 +47,7 @@ python Firmware/V2/scripts/waveforms/E0470A01/MindReset/convert.py
 ## 在固件中使用
 
 当前只是备选波形导出，没有替换 `Firmware/V2/waveform/gc16.mi` 或修改 RTL/IP。
-选定表后，可使用 `lut_upload.py` 生成完整上传序列，并通过 `--frames` 设置实际帧数。
-当前工程使用可写 `Gowin_SDPB_LUT16` IP；若要修改上电默认波形，需修改其 IPC 的初始化文件并重新生成，再综合。
-协议和使用方法见 [LUT 上传说明](../../../docs/LUT_UPLOAD.md)。
+运行期 MIPI LUT 上传已移除，本目录的 MI 只用于离线替换位流内置波形。若要使用其中一份波形，需修改 `Gowin_SDPB_LUT16` IP 的初始化文件、同步 `LUT_FRAMES`，并重新生成与综合 FPGA 工程。
 DU 不能仅靠替换 LUT 让当前不查 LUT 的 B 模式变成 DU4。
 
 温区标签按上游保留为 0–50°C；上游完整/默认波形设计帧周期为 11090 µs（约 90 Hz），

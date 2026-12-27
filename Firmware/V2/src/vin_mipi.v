@@ -14,9 +14,6 @@
 module vin_mipi (
 	input  wire         clk,
 	input  wire         rst_n,
-	input  wire         lut_valid,
-	input  wire         lut_commit_accepted,
-	input  wire         lut_select_autolut,
 
 	// MIPI PHY pins
 	inout  wire         mipi_clk_p,
@@ -37,13 +34,6 @@ module vin_mipi (
 	output wire         v_de,     // filtered active-video region
 	output wire [3:0]   v_pixel,
 	output wire         v_ready,
-	output wire         v_lut_clk, v_lut_start, v_lut_done, v_lut_crc_ok,
-	output wire [15:0]  v_lut_length,
-	output wire [31:0]  v_lut_payload,
-	output wire [3:0]   v_lut_payload_dv,
-	output wire         v_lut_cmd_valid,
-	output wire [1:0]   v_lut_cmd,
-	output wire [7:0]   v_lut_value,
 	output wire         v_mode_cmd_valid,
 	output wire [3:0]   v_mode_cmd_value,
 	output wire         v_reinit_cmd_valid,
@@ -95,15 +85,10 @@ module vin_mipi (
 	wire [`MIPI_RX_LANES*2-1:0]  o_payload_dv;
 	wire        ecc_ok;
 	wire        long_packet_done;
-	wire o_long_start;
 	wire        payload_crc_ok;
 	wire        lp_sp_en;
 	wire [5:0]  lp_sp_dt;
 	wire [15:0] lp_sp_wc;
-
-    wire hs_lut_command_valid;
-    wire [1:0] hs_lut_command;
-    wire [7:0] hs_lut_value;
 
 	// Runtime commands are inserted into the continuing video stream.  They
 	// must not reset the receiver: doing so resets the destination side of the
@@ -164,7 +149,7 @@ module vin_mipi (
 		.sp_en   (lp_sp_en),
 		.dt      (lp_sp_dt),
 		.wc      (lp_sp_wc),
-        // Reserved generic LP long-packet interface. No LUT writes from LP.
+        // Reserved generic LP long-packet monitor. Nothing consumes its outputs.
         .event_valid(), .event_type(), .event_data(), .long_length()
 	);
 
@@ -279,8 +264,7 @@ module vin_mipi (
 	// =========================================================================
 	mipi_dsi_rx_custom #(
 		.LANES    (`MIPI_RX_LANES),
-		.CHECK_CRC(1), // Validate HS payload CRC16, including during eye training.
-		.ACCEPT_GENERIC_LONG(`MIPI_RX_LANES == 2)
+		.CHECK_CRC(1) // Validate HS payload CRC16, including during eye training.
 	) u_mipi_protocol (
 		.reset_n   (rx_stream_rst_n),
 		.clk_word  (clk_byte_out),
@@ -288,7 +272,6 @@ module vin_mipi (
 		.ref_dt    (6'h3e),
 		.data_in   (dphy_data_bus),
 		.sp_en     (o_sp_en),
-		.lp_en     (o_long_start),
 		.lp_av_en  (o_lp_av_en),
 		.ecc_ok    (ecc_ok),
 		.ecc       (),
@@ -303,46 +286,8 @@ module vin_mipi (
 		.payload_crc_ok(payload_crc_ok)
 	);
 
-    // HS commands and LUT writes share the receiver word clock.
-    assign v_lut_clk = clk_byte_out;
-    assign retrain_request = receiver_trained &&
-        (lut_commit_accepted || (hs_control_accepted && lut_valid));
-
-    // HS LUT payload conversion (two lanes, one replicated byte per word).
-    generate if (`MIPI_RX_LANES == 2) begin : g_lut_upload
-        wire hs_start = o_long_start && o_dt == 6'h29;
-        wire hs_done = long_packet_done && o_dt == 6'h29;
-        reg hs_first_pending;
-        wire hs_data = o_dt == 6'h29 && o_payload_dv[0] &&
-                       (hs_start || hs_first_pending || o_payload_dv[3]);
-        wire [7:0] hs_byte = (hs_start || hs_first_pending) ? o_payload[7:0] : o_payload[31:24];
-        always @(posedge clk_byte_out or negedge rst_n)
-            if (!rst_n) hs_first_pending <= 0;
-            else if (o_dt == 6'h29) begin
-                if (hs_start) hs_first_pending <= 1;
-                if (o_payload_dv[0]) hs_first_pending <= 0;
-            end
-
-        assign v_lut_cmd_valid = hs_lut_command_valid;
-        assign v_lut_cmd = hs_lut_command;
-        assign v_lut_value = hs_lut_value;
-        assign v_lut_start = hs_start;
-        assign v_lut_done = hs_done;
-        assign v_lut_crc_ok = payload_crc_ok;
-        assign v_lut_length = o_wc;
-        assign v_lut_payload = {24'd0, hs_byte};
-        assign v_lut_payload_dv = {3'd0, hs_data};
-    end else begin : g_no_lut_upload
-        assign v_lut_cmd_valid = 0;
-        assign v_lut_cmd = 0;
-        assign v_lut_value = 0;
-        assign v_lut_start = 0;
-        assign v_lut_done = 0;
-        assign v_lut_crc_ok = 0;
-        assign v_lut_length = 0;
-        assign v_lut_payload = 0;
-        assign v_lut_payload_dv = 0;
-    end endgenerate
+    // Runtime control packets retrain the PHY; LUT data is fixed at build time.
+    assign retrain_request = receiver_trained && hs_control_accepted;
 
 
 	reg o_sp_en_dl;
@@ -486,13 +431,11 @@ module vin_mipi (
 		.lp_sp_en      (lp_sp_en),
 		.lp_dt         (lp_sp_dt),
 		.lp_wc         (lp_sp_wc),
-		.lut_command_valid(hs_lut_command_valid), .lut_command(hs_lut_command), .lut_value(hs_lut_value),
 		.mode_write    (v_mode_cmd_valid),
 		.mode_value    (v_mode_cmd_value),
 		.panel_power   (tcon_power_request),
 		.reinit_request(v_reinit_cmd_valid),
-		.hs_control_accepted(hs_control_accepted),
-		.lut_select_autolut(lut_select_autolut)
+		.hs_control_accepted(hs_control_accepted)
 	);
 
 	// =========================================================================

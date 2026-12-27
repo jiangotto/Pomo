@@ -68,7 +68,7 @@ def main():
              "source=Start, target=End")
     write_csv(bram, args.output / "gc16.csv", phases)
     print(f"Converted {phases} phases, {phases * 256} transitions. "
-          f"Set LUT_FRAMES to 6'd{phases} when selecting this LUT.")
+          f"Set LUT_FRAMES to {phases} (7'd{phases}) when selecting this LUT.")
 
 
 if __name__ == "__main__":

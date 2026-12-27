@@ -196,11 +196,11 @@ The power request defaults to ON, but in the normal MIPI build the physical pane
 
 `52 A5` leaves the PMIC and MIPI receiver running. It returns the panel state machine to `INIT_IDLE`, starts `INIT_CLEARING` on the next clean frame boundary, and preserves the currently requested display mode. The fixed `A5` key reduces the chance that an unrelated short packet accidentally requests a full clear.
 
-### Runtime waveform upload
+### Built-in waveform data
 
-The default two-lane V2 build accepts MI uploads through MIPI Generic Long Write (`0x29`), with short-packet controls and an actual phase count of 1–64. Keep multiple MI files on the host and upload the selected file into the existing two waveform RAM blocks. Upload suspends panel driving; a successful commit restarts panel initialization, while a failed upload requires a complete retry. See the [LUT upload protocol and tools](Firmware/V2/scripts/docs/LUT_UPLOAD.md) (Chinese). The waveform is volatile and returns to the bitstream default after power cycling.
+Runtime LUT upload over MIPI has been removed. The FPGA accepts no Generic Long Write waveform payload and does not process the former `60` / `61` / `63` upload controls; modes always use the waveform initialized into the bitstream. To change it, edit or create an MI image offline, update the `Gowin_SDPB_LUT16` initialization file and `LUT_FRAMES`, then regenerate the bitstream.
 
-The [MI waveform editor](Firmware/V2/scripts/waveform_editor/index.html) opens, creates, edits and saves MI files, and exports RK3506 LP startup initialization DTS. It displays all 256 transitions across all 64 stored frames. See the [editor guide](Firmware/V2/scripts/docs/WAVEFORM_EDITOR.md) and the reorganized [scripts directory](Firmware/V2/scripts/README.md).
+The [MI waveform editor](Firmware/V2/scripts/waveform_editor/index.html) opens, creates, edits and saves MI files. It displays all 256 transitions across all 64 stored frames. See the [editor guide](Firmware/V2/scripts/docs/WAVEFORM_EDITOR.md) and the reorganized [scripts directory](Firmware/V2/scripts/README.md).
 
 ### Determining the MIPI scan timing
 

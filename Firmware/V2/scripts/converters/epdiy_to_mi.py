@@ -533,8 +533,9 @@ def main():
 
     print(f"\nDone. Output in: {output_dir}")
     print(
-        "Copy the selected .mi file to Firmware/V2/waveform, update "
-        "gowin_prom_lut16.ipc MEM_FILE, and set LUT_FRAMES to its phase count."
+        "Update Firmware/V2/waveform/gc16.mi and the Gowin_SDPB_LUT16 "
+        "initialization, regenerate that IP, and set LUT_FRAMES to the selected "
+        "waveform's phase count before synthesizing a new bitstream."
     )
 
 

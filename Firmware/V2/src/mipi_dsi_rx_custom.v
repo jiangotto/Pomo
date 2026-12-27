@@ -10,8 +10,7 @@
 
 module mipi_dsi_rx_custom #(
 	parameter integer LANES = 2,
-	parameter integer CHECK_CRC = 1,
-	parameter integer ACCEPT_GENERIC_LONG = 0
+	parameter integer CHECK_CRC = 1
 ) (
 	input  wire                    reset_n,
 	input  wire                    clk_word,
@@ -19,7 +18,6 @@ module mipi_dsi_rx_custom #(
 	input  wire [5:0]              ref_dt,
 	input  wire [LANES*16-1:0]     data_in,
 	output reg                     sp_en,
-	output reg                     lp_en,
 	output reg                     lp_av_en,
 	output reg                     ecc_ok,
 	output reg  [7:0]              ecc,
@@ -185,7 +183,6 @@ module mipi_dsi_rx_custom #(
 			else assign ordered_word={data_in[31:24],data_in[15:8],data_in[23:16],data_in[7:0]};
 			wire sync_first=(ordered_word[7:0]==8'hb8) && ((LANES==1)||(ordered_word[15:8]==8'hb8));
 			wire sync_second=(LANES==1) ? (ordered_word[15:8]==8'hb8) : (ordered_word[31:16]==16'hb8b8);
-			reg packet_is_ref;
 			reg [31:0] completed_header,after_header;
 			reg [3:0] available,take,crc_take;
 			reg [15:0] crc_next;
@@ -205,6 +202,7 @@ module mipi_dsi_rx_custom #(
             wire [3:0] word_crc_count = state == ST_CRC ? {2'd0,crc_tail_remaining} :
                 (payload_remaining <= BYTES-2 ? {1'b0,payload_remaining[2:0]}+4'd2 : BYTES);
             wire crc_at_header = state == ST_HEADER;
+			reg packet_is_ref;
             wire [15:0] shared_crc = crc16_bytes(crc_at_header ? 16'hffff : crc_reg,
                 {32'd0,crc_at_header ? header_tail : ordered_word},
                 crc_at_header ? header_crc_count : word_crc_count);
@@ -212,12 +210,12 @@ module mipi_dsi_rx_custom #(
 			always @(posedge clk_word or negedge reset_n) begin
 				if(!reset_n || !ready)begin
 					state<=ST_SYNC;header_count<=0;header_prefix<=0;payload_remaining<=0;
-					sp_en<=0;lp_en<=0;lp_av_en<=0;ecc_ok<=0;ecc<=0;wc<=0;vc<=0;dt<=0;sp_wc<=0;sp_dt<=0;
+					sp_en<=0;lp_av_en<=0;ecc_ok<=0;ecc<=0;wc<=0;vc<=0;dt<=0;sp_wc<=0;sp_dt<=0;
 					payload<=0;payload_dv<=0;packet_is_ref<=0;
 					crc_reg<=16'hffff;crc_tail_remaining<=0;crc_header_ok<=0;
 					long_packet_done<=0;payload_crc_ok<=0;
 				end else begin
-					sp_en<=0;lp_en<=0;lp_av_en<=0;ecc_ok<=0;payload<=0;payload_dv<=0;
+					sp_en<=0;lp_av_en<=0;ecc_ok<=0;payload<=0;payload_dv<=0;
 					long_packet_done<=0;payload_crc_ok<=0;
                     if(state==ST_PAYLOAD || state==ST_CRC)begin
                         crc_take=word_crc_count;
@@ -245,10 +243,10 @@ module mipi_dsi_rx_custom #(
 							latch_header(completed_header,header_good);
 							if(completed_header==32'h010f0f08)begin sp_en<=1;state<=ST_HOLD;header_count<=0;header_prefix<=0;end
 							else if(is_long_packet(completed_header[5:0]))begin
-								lp_en<=1;lp_av_en<=(completed_header[5:0]==ref_dt);
-								packet_is_ref<=((completed_header[5:0]==ref_dt)||(ACCEPT_GENERIC_LONG && completed_header[5:0]==6'h29));crc_header_ok<=header_good;
+								lp_av_en<=(completed_header[5:0]==ref_dt);
+								packet_is_ref<=(completed_header[5:0]==ref_dt);crc_header_ok<=header_good;
 								take=(completed_header[23:8]<available)?completed_header[11:8]:available;
-								if((completed_header[5:0]==ref_dt)||(ACCEPT_GENERIC_LONG && completed_header[5:0]==6'h29))begin payload<=after_header;payload_dv<=valid_mask8(take);end
+								if(completed_header[5:0]==ref_dt)begin payload<=after_header;payload_dv<=valid_mask8(take);end
 								crc_take=({1'b0,completed_header[23:8]}+17'd2<available)?completed_header[11:8]+2:available;
 								crc_next=(CHECK_CRC!=0)?shared_crc:16'hffff;
 								crc_reg<=crc_next;
@@ -309,7 +307,7 @@ module mipi_dsi_rx_custom #(
 			reg [15:0] crc_reg_n;
 			reg        crc_header_ok_n;
 
-			reg        sp_en_n, lp_en_n, lp_av_en_n, ecc_ok_n;
+			reg        sp_en_n, lp_av_en_n, ecc_ok_n;
 			reg [7:0]  ecc_n;
 			reg [15:0] wc_n, sp_wc_n;
 			reg [1:0]  vc_n;
@@ -337,7 +335,6 @@ module mipi_dsi_rx_custom #(
 				crc_header_ok_n = crc_header_ok;
 
 				sp_en_n = 1'b0;
-				lp_en_n = 1'b0;
 				lp_av_en_n = 1'b0;
 				ecc_ok_n = 1'b0;
 				ecc_n = ecc;
@@ -414,7 +411,6 @@ module mipi_dsi_rx_custom #(
 										crc_header_ok_n = 1'b1;
 										crc_count_n = 2'd0;
 										if (completed_header[5:0] == ref_dt) begin
-											lp_en_n = 1'b1;
 											lp_av_en_n = 1'b1;
 										end
 										state_n = (completed_header[23:8] == 0) ?
@@ -483,7 +479,7 @@ module mipi_dsi_rx_custom #(
 			always @(posedge clk_word or negedge reset_n) begin
 				if (!reset_n || !ready) begin
 					state <= ST_SYNC; header_count <= 0; header_prefix <= 0; payload_remaining <= 0;
-					sp_en <= 0; lp_en <= 0; lp_av_en <= 0; ecc_ok <= 0;
+					sp_en <= 0; lp_av_en <= 0; ecc_ok <= 0;
 					ecc <= 0; wc <= 0; vc <= 0; dt <= 0; sp_wc <= 0; sp_dt <= 0; payload <= 0; payload_dv <= 0;
 					crc_reg <= 16'hffff; crc_bytes_remaining <= 0; crc_header_ok <= 0;
 					sync_count <= 0; crc_count <= 0; packet_is_ref_4 <= 0;
@@ -500,7 +496,6 @@ module mipi_dsi_rx_custom #(
 					crc_bytes_remaining <= 0;
 					crc_header_ok <= crc_header_ok_n;
 					sp_en <= sp_en_n;
-					lp_en <= lp_en_n;
 					lp_av_en <= lp_av_en_n;
 					ecc_ok <= ecc_ok_n;
 					ecc <= ecc_n;
@@ -570,7 +565,7 @@ module mipi_dsi_rx_custom #(
 					header_count <= 0;
 					header_prefix <= 0;
 					payload_remaining <= 0;
-					sp_en <= 0; lp_en <= 0; lp_av_en <= 0; ecc_ok <= 0;
+					sp_en <= 0; lp_av_en <= 0; ecc_ok <= 0;
 					ecc <= 0; wc <= 0; vc <= 0; dt <= 0;
 					sp_wc <= 0; sp_dt <= 0;
 					payload <= 0; payload_dv <= 0;
@@ -586,7 +581,7 @@ module mipi_dsi_rx_custom #(
 					payload_take = 4'd0;
 					crc_next = crc_reg;
 					crc_pair = 16'd0;
-					sp_en <= 0; lp_en <= 0; lp_av_en <= 0; ecc_ok <= 0;
+					sp_en <= 0; lp_av_en <= 0; ecc_ok <= 0;
 					payload <= 0; payload_dv <= 0;
 					long_packet_done <= 0; payload_crc_ok <= 0;
 
@@ -604,7 +599,7 @@ module mipi_dsi_rx_custom #(
 										crc_reg <= 16'hffff;
 										crc_header_ok <= 1'b1;
 										if (sync_header[5:0] == ref_dt) begin
-											lp_en <= 1'b1; lp_av_en <= 1'b1;
+											lp_av_en <= 1'b1;
 										end
 										state <= (sync_header[23:8] == 0) ? ST_CRC : ST_PAYLOAD;
 									end else begin
@@ -638,7 +633,7 @@ module mipi_dsi_rx_custom #(
 								payload_take = (primary_header[23:8] < {2'b01, header_count}) ?
 									primary_header[11:8] : {2'b01, header_count};
 								if (primary_header[5:0] == ref_dt) begin
-									lp_en <= 1'b1; lp_av_en <= 1'b1;
+									lp_av_en <= 1'b1;
 									payload <= after_header;
 									payload_dv <= valid_mask8(payload_take);
 								end
@@ -668,7 +663,7 @@ module mipi_dsi_rx_custom #(
 									if (header2[23:8] < payload_take)
 										payload_take = header2[11:8];
 									if (header2[5:0] == ref_dt) begin
-										lp_en <= 1'b1; lp_av_en <= 1'b1;
+										lp_av_en <= 1'b1;
 										payload <= after_header[55:32];
 										payload_dv <= valid_mask8(payload_take);
 									end

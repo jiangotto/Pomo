@@ -4,7 +4,7 @@
 
 // LPDT receiver. Keep the board-verified self-clocked bit frontend. Complete
 // bytes cross to sys_clk. Short commands reach the register backend. Generic
-// long packets expose raw bytes and CRC status; they never write the LUT.
+// long packets expose raw bytes and CRC status while still consuming their payload.
 module mipi_lpdt_rx (
     input wire clk, rst_n,
     input wire [1:0] lp_data0,
@@ -132,7 +132,7 @@ module mipi_lpdt_rx (
     // Generic long-packet events: 4=start (long_length is valid), 5=raw
     // payload byte, 6=done (event_data[0] is CRC validity), 2=receive error.
     // Payload arrives before CRC validation; consumers must wait for done.
-    // Short packets do not emit long-packet events or LUT commands.
+    // Short packets do not emit long-packet events.
     // Data registers are written before their valid pulse; they need no reset.
     always @(posedge clk or negedge rst_n) begin
         if(!rst_n) begin

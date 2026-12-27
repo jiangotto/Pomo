@@ -1,4 +1,4 @@
-/* Pomo 4096x8 MI layout and RK3506 panel-init-sequence. */
+/* Pomo 4096x8 MI layout. */
 "use strict";
 const Waveform = (() => {
   function integer(value, low, high, name) {
@@ -7,7 +7,6 @@ const Waveform = (() => {
       throw Error(`${name}必须是 ${low}～${high} 的整数`);
     return Number(value);
   }
-  const frames = n => integer(n,1,64,"播放帧数");
   const hex = n => n.toString(16).padStart(2,"0");
   const address = (phase,target,source) => phase*64+target*4+(source>>2);
   const drive = (data,phase,target,source) => (data[address(phase,target,source)]>>(2*(source&3)))&3;
@@ -41,27 +40,6 @@ const Waveform = (() => {
     const a=address(phase,target,source), shift=2*(source&3);
     data[a]=(data[a]&~(3<<shift))|(value<<shift);
   }
-  function packets(data,n,delayMs=10) {
-    data=image(data);n=frames(n);delayMs=integer(delayMs,0,255,"数据包后延迟");
-    const rows=[[0x23,50,2,0x60,0xa6],[0x23,10,2,0x61,n]];
-    for(let i=0;i<4096;i+=16) {
-      const payload=[];
-      for(const v of data.slice(i,i+16))payload.push(v,v,v,v);
-      rows.push([0x29,delayMs,64,...payload]);
-    }
-    rows.push([0x23,50,2,0x63,0]);
-    return rows;
-  }
-  function encodeDTS(data,n,delayMs=10) {
-    n=frames(n);
-    return `// Pomo RK3506 LP startup LUT: ${n} frames, 4096 MI bytes.\n`+
-      "// Put this property inside the existing panel node; replace its old init sequence.\n"+
-      "// Rockchip panel-simple-dsi format: DT, delay(ms), payload length, payload.\n"+
-      "// Send during LP initialization before video; preserve the existing video timing and dsi,flags.\n"+
-      "// Upload and commit only; this sequence does not select a display mode.\n"+
-      "panel-init-sequence = [\n"+
-      packets(data,n,delayMs).map(r=>"    "+r.map(hex).join(" ")).join("\n")+"\n];\n";
-  }
-  return {integer,frames,hex,address,drive,image,parseMI,encodeMI,setDrive,packets,encodeDTS};
+  return {integer,hex,address,drive,image,parseMI,encodeMI,setDrive};
 })();
 if(typeof module!=="undefined")module.exports=Waveform;

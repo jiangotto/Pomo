@@ -13,8 +13,7 @@ module test_pure_lut;
     wire [3:0] active_mode;
 
     pomo dut(
-        .lut_wr_clk(clk), .lut_wr_en(1'b0), .lut_wr_addr(12'd0),
-        .lut_wr_data(8'd0), .lut_last_phase(last_phase),
+        .lut_last_phase(last_phase),
         .clk(clk), .sys_ready(1'b1), .rst(rst),
         .vin_vsync(vsync), .vin_hsync(1'b0), .vin_de(1'b0), .vin_pixel(4'd0),
         .mode_cmd_valid(mode_valid), .mode_cmd_value(mode), .reinit_cmd_valid(reinit),

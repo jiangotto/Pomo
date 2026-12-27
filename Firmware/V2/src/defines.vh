@@ -89,7 +89,7 @@
 // 32 startup frames: 14 black, 2 no-drive, 14 white, 2 no-drive.
 // CLEAR_FRAMES is the final zero-based frame index.
 `define CLEAR_FRAMES        10'd31
-// Actual phase count, 1..64. Runtime register 0x61 overrides this after upload.
+// Built-in waveform phase count, 1..64. Change together with the initialized LUT image and regenerate the IP/bitstream.
 `define LUT_FRAMES          7'd48
 
 // === Default startup mode ===

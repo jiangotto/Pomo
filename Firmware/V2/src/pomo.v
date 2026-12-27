@@ -12,9 +12,6 @@
 `include "defines.vh"
 
 module pomo (
-	input wire lut_wr_clk, lut_wr_en,
-	input wire [11:0] lut_wr_addr,
-	input wire [7:0] lut_wr_data,
 	input wire [5:0] lut_last_phase,
 	input  wire         clk,
 	input  wire         sys_ready,
@@ -537,8 +534,6 @@ module pomo (
 		s3_bi_pixel[11] && s3_bi_pixel[10];
 
 	wvfmlut u_wcfmlut (
-		.wr_clk(lut_wr_clk), .wr_en(lut_wr_en),
-		.wr_addr(lut_wr_addr), .wr_data(lut_wr_data),
 		.clk    (clk),
 		.rst    (rst),
 		.en     (s3_lut_read_en),

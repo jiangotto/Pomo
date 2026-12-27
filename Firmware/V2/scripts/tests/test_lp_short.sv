@@ -10,21 +10,21 @@ module test_lp_short;
     wire [15:0] wc;
     wire [3:0] mode_value;
     reg [3:0] mode=8;
-    integer commands=0, symbol_index=0;
+    integer commands=0, symbol_index=0, mode_writes=0, previous_mode_writes;
     mipi_lpdt_rx rx(.clk(clk),.rst_n(rst_n),.lp_data0(lines),
         .sp_en(sp),.dt(dt),.wc(wc),.event_valid(),.event_type(),.event_data(),.long_length());
     // No forwarded byte clock during initialization.
     tcon_regs controls(.rst_n(rst_n),.sys_clk(clk),.byte_clk(1'b0),
         .pixel_clk(pixel_clk),.pixel_rst_n(pixel_rst_n),.mode_pixel_ready(pixel_rst_n),
         .sp_en(1'b0),.ecc_ok(1'b0),.dt(6'd0),.wc(16'd0),
-        .lut_select_autolut(1'b0), .lp_sp_en(sp),.lp_dt(dt),.lp_wc(wc),
+        .lp_sp_en(sp),.lp_dt(dt),.lp_wc(wc),
         .mode_write(mode_write),.mode_value(mode_value),
-        .lut_command_valid(),.lut_command(),.lut_value(),.panel_power(),.reinit_request(),
+        .panel_power(),.reinit_request(),
         .hs_control_accepted());
     always @(posedge clk) if(sp) commands=commands+1;
     always @(posedge pixel_clk or negedge pixel_rst_n)
-        if(!pixel_rst_n) mode<=8;
-        else if(mode_write) mode<=mode_value;
+        if(!pixel_rst_n) begin mode<=8; mode_writes<=0; end
+        else if(mode_write) begin mode<=mode_value; mode_writes<=mode_writes+1; end
     function automatic [7:0] ecc(input [23:0] d);
         ecc={2'd0, ^(d&24'heffc00), ^(d&24'hdf03f0), ^(d&24'hb8e38e),
              ^(d&24'h749a6d), ^(d&24'hf2555b), ^(d&24'hf12cb7)};
@@ -74,6 +74,15 @@ module test_lp_short;
         // Truncated byte + exit Mark is not a complete packet.
         enter();octet(8'h23);symbol(1);symbol(0);leave();
         if(commands!=4)$fatal(1,"truncated packet accepted");
+        // LP upload was never supported. Keep a decoder guard that retired
+        // register numbers cannot alias the retained mode command on this path;
+        // real legacy HS upload controls are covered by test_hs_commands.
+        previous_mode_writes=mode_writes;
+        enter();header(24'ha66023);header(24'h1e6123);header(24'h0c6323);leave();
+        repeat(16)@(negedge pixel_clk);
+        if(commands!=7)$fatal(1,"Retired LP short headers were not delivered");
+        if(mode!=14 || mode_writes!=previous_mode_writes)
+            $fatal(1,"LP decoder aliased a retired register number to mode write");
         $display("LP_SHORT_PASS: self-clock, stopped HS clock, mode replay, ECC, long rejection");
         $finish;
     end
