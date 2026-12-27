@@ -20,7 +20,7 @@ module test_lp_short;
         .lp_sp_en(sp),.lp_dt(dt),.lp_wc(wc),
         .mode_write(mode_write),.mode_value(mode_value),
         .panel_power(),.reinit_request(),
-        .hs_control_accepted());
+        .hs_control_accepted(),.hs_retrain_request());
     always @(posedge clk) if(sp) commands=commands+1;
     always @(posedge pixel_clk or negedge pixel_rst_n)
         if(!pixel_rst_n) begin mode<=8; mode_writes<=0; end

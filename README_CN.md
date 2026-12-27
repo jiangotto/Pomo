@@ -202,6 +202,8 @@ panel-init-sequence = [
 
 [MI 波形编辑器](Firmware/V2/scripts/waveform_editor/index.html) 可新建、查看、修改和保存 MI，支持全部 256 种转换的逐帧编辑；说明见 [编辑器用法](Firmware/V2/scripts/docs/WAVEFORM_EDITOR.md)。波形样本、转换器和测试位于 [scripts 目录](Firmware/V2/scripts/README.md)。
 
+页面静止后可按需发送完整视频帧，详见 [DSI 按需视频传输](Firmware/V2/scripts/docs/DSI_ON_DEMAND.md)。
+
 ### 确定 MIPI 扫描时序
 
 `DEFAULT_H*` 和 `DEFAULT_V*` 描述通过 MIPI DSI 接收到的视频时序，必须与主机实际生成的显示模式完全一致。这些参数不是从墨水屏 Gate Driver 的消隐要求中直接抄来的。

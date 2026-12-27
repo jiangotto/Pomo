@@ -11,6 +11,8 @@ module test_pure_lut;
     reg [3:0] input_gray;
     reg [1:0] lut_drive;
     wire [3:0] active_mode;
+    wire epd_gdclk,epd_gdsp,epd_sdclk,epd_sdle,epd_sdce;
+    wire [15:0] epd_data;
 
     pomo dut(
         .lut_last_phase(last_phase),
@@ -19,7 +21,8 @@ module test_pure_lut;
         .mode_cmd_valid(mode_valid), .mode_cmd_value(mode), .reinit_cmd_valid(reinit),
         .bi_den(1'b0), .bi_data(16'd0), .active_mode(active_mode),
         .bi_clk(), .bi_vsync(), .bi_de(), .bo_clk(), .bo_vsync(), .bo_de(), .bo_data(),
-        .epd_gdclk(), .epd_gdsp(), .epd_sdclk(), .epd_sdle(), .epd_data(), .epd_sdce()
+        .epd_gdclk(epd_gdclk), .epd_gdsp(epd_gdsp), .epd_sdclk(epd_sdclk),
+        .epd_sdle(epd_sdle), .epd_data(epd_data), .epd_sdce(epd_sdce)
     );
 
     task next_frame;
@@ -27,6 +30,27 @@ module test_pure_lut;
         @(negedge clk);
         vsync = 0;
         @(negedge clk);
+    endtask
+
+    // The on-demand protocol leaves the pixel clock and DSI clock lane running
+    // while the data lane sends no VSS. State and panel outputs must hold.
+    task pause_without_vsync(input [5:0] expected_phase);
+        reg [15:0] held_state;
+        begin
+            repeat (2) @(negedge clk);
+            #1;
+            if (dut.init_state != 2 || dut.al_framecnt !== expected_phase)
+                $fatal(1, "Pause disturbed state before idle: init=%0d phase=%0d",
+                       dut.init_state, dut.al_framecnt);
+            held_state = dut.proc_bo;
+            repeat (1000) @(negedge clk);
+            if (dut.init_state != 2 || active_mode != `MODE_PURE_LUT ||
+                dut.al_framecnt !== expected_phase || dut.proc_bo !== held_state)
+                $fatal(1, "Idle gap disturbed POMO or restarted initialization");
+            if (epd_gdclk !== 1'b0 || epd_gdsp !== 1'b1 || epd_sdclk !== 1'b0 ||
+                epd_sdle !== 1'b0 || epd_sdce !== 1'b1)
+                $fatal(1, "EPD outputs were not held at the idle safe levels");
+        end
     endtask
 
     task sample_pixel(input reg [3:0] gray);
@@ -133,6 +157,7 @@ module test_pure_lut;
         if (dut.proc_output != 0) $fatal(1, "Capture drove the panel");
         captured = dut.proc_bo;
         pixel_state = captured;
+        pause_without_vsync(0);
 
         for (phase = 0; phase < frames; phase = phase + 1) begin
             next_frame();
@@ -152,6 +177,7 @@ module test_pure_lut;
                 $fatal(1, "Input changed the locked transition mid-waveform");
         end
         pixel_state = dut.proc_bo;
+        pause_without_vsync(0);
         next_frame();
         if (request_reinit) begin
             if (dut.init_state != 1) $fatal(1, "Reinit did not start at the boundary");

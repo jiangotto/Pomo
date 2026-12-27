@@ -10,7 +10,7 @@
 | `converters/` | epdiy、WaveHack 到 MI 的转换脚本 |
 | `display/` | 显示测试图片生成工具 |
 | `tests/` | 格式、编辑器与 FPGA 显示功能回归测试 |
-| `docs/` | 编辑器用法及 DSI Host 短命令接入资料 |
+| `docs/` | 编辑器用法、DSI Host 短命令和按需视频帧接入资料 |
 
 从仓库根目录运行：
 

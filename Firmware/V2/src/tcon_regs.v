@@ -31,7 +31,8 @@ module tcon_regs (
 	output wire [3:0]  mode_value,
 	output wire        panel_power,
 	output wire        reinit_request,
-	output wire        hs_control_accepted
+	output wire        hs_control_accepted,
+	output wire        hs_retrain_request
 );
 	localparam [7:0] REG_DISPLAY_MODE = 8'h50;
 	localparam [7:0] REG_PANEL_POWER  = 8'h51;
@@ -156,6 +157,26 @@ module tcon_regs (
 		end
 	end
 	assign panel_power = power_sys;
+
+	// Repeating the retained display mode is intentionally not a PHY event.
+	// In on-demand video bursts, a DPMS replay of 50 0E must not start an
+	// IODELAY rescan that would reset the receiver and force INIT_CLEARING.
+	(* ASYNC_REG = "TRUE", syn_preserve = 1 *) reg [3:0] mode_sys_byte0, mode_sys_byte1;
+	(* ASYNC_REG = "TRUE", syn_preserve = 1 *) reg [1:0] mode_valid_byte;
+	always @(posedge byte_clk or negedge rst_n) begin
+		if (!rst_n) begin
+			mode_sys_byte0 <= 4'h0;
+			mode_sys_byte1 <= 4'h0;
+			mode_valid_byte <= 2'b00;
+		end else begin
+			mode_sys_byte0 <= mode_sys;
+			mode_sys_byte1 <= mode_sys_byte0;
+			mode_valid_byte <= {mode_valid_byte[0], mode_valid_sys};
+		end
+	end
+	wire mode_replay = mode_valid_byte[1] && (mode_sys_byte1 == wc[11:8]);
+	assign hs_retrain_request = power_packet || reinit_packet ||
+		(mode_packet && !mode_replay);
 
 	// Mode writes cross with stable bundled data and become a one-cycle pulse
 	// in the pixel domain.

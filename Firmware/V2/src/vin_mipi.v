@@ -50,6 +50,7 @@ module vin_mipi (
 	wire       ready;
 	wire       receiver_trained;
 	wire       hs_control_accepted;
+	wire       hs_retrain_request;
 	wire       retrain_request;
 	wire       receiver_train_failed;
 	wire       receiver_stream_fault;
@@ -286,8 +287,9 @@ module vin_mipi (
 		.payload_crc_ok(payload_crc_ok)
 	);
 
-    // Runtime control packets retrain the PHY; LUT data is fixed at build time.
-    assign retrain_request = receiver_trained && hs_control_accepted;
+    // Mode changes, power and reinit retrain the PHY. Replaying the retained
+    // mode value is register-idempotent and must not restart IODELAY training.
+    assign retrain_request = receiver_trained && hs_retrain_request;
 
 
 	reg o_sp_en_dl;
@@ -435,7 +437,8 @@ module vin_mipi (
 		.mode_value    (v_mode_cmd_value),
 		.panel_power   (tcon_power_request),
 		.reinit_request(v_reinit_cmd_valid),
-		.hs_control_accepted(hs_control_accepted)
+		.hs_control_accepted(hs_control_accepted),
+		.hs_retrain_request(hs_retrain_request)
 	);
 
 	// =========================================================================

@@ -81,6 +81,9 @@ module mipi_dphy_rx_custom #(
 	// P is bit 1 and N is bit 0, matching Gowin's generated MIPI RX port
 	// convention. OEN is active low; receive-only operation therefore uses the
 	// inverse of the LP direction input.
+	// On-demand Video Mode keeps the clock lane in HS while the data lanes
+	// return to LP between frames. Do not gate the HS clock receiver with the
+	// data-lane burst detector; otherwise the pixel PLL loses its reference.
 	MIPI_IBUF u_clk_ibuf (
 		.I    (lp_clk_in[1]),
 		.IB   (lp_clk_in[0]),
@@ -88,7 +91,7 @@ module mipi_dphy_rx_custom #(
 		.OENB (~lp_clk_dir),
 		.IO   (mipi_clk_p),
 		.IOB  (mipi_clk_n),
-		.HSREN(hs_en && clk_term_en),
+		.HSREN(clk_term_en),
 		.OL   (lp_clk_out[1]),
 		.OB   (lp_clk_out[0]),
 		.OH   (hs_clk)

@@ -67,3 +67,9 @@ AUTO LUT 仍能在跨黑白半区时快速响应。已处于黑或白的像素�
 LP 从 Lane 0 接收 Generic Short Write，系统时钟驱动，因此可在 HS 时钟完全停止时初始化。模式、电源和重新初始化短命令支持 LP；运行期仍建议使用 HS。LP 建议低码率起步，Mark/Space 各电平至少保持约 3 个 27 MHz 系统时钟周期；物理链路和设备 SDK 仍需实测。
 
 LP 仅接收 Generic Short Write；长包接收接口不连接业务后端，运行期 LUT 上传不支持 HS 或 LP。
+
+## 页面静止后按需发送视频帧
+
+页面静止后停止重复 Video Mode 帧时，首版采用 Clock Lane 连续 HS、Data Lane 在完整帧后
+回 LP11 的方案，不需要新增 DSI 暂停命令。Linux 侧入口、帧数保护和恢复边界见
+[DSI 按需视频传输](DSI_ON_DEMAND.md)。
