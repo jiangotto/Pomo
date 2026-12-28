@@ -22,6 +22,10 @@ module vin_mipi (
 	inout  wire         mipi_lane0_n,
 	inout  wire         mipi_lane1_p,
 	inout  wire         mipi_lane1_n,
+	inout  wire         mipi_lane2_p,
+	inout  wire         mipi_lane2_n,
+	inout  wire         mipi_lane3_p,
+	inout  wire         mipi_lane3_n,
 
 	// Video output: 1 pixel per beat, Y4
 	output wire         v_pclk,
@@ -140,6 +144,34 @@ module vin_mipi (
         // Reserved generic LP long-packet monitor. Nothing consumes its outputs.
         .event_valid(), .event_type(), .event_data(), .long_length()
 	);
+
+	// Keep the PCB's unused lane2/lane3 pins configured as receive-only MIPI
+	// inputs. Gowin only accepts IO_TYPE=MIPI on pins backed by MIPI primitives,
+	// so retain inert input buffers without feeding them into the two-lane data
+	// path or instantiating additional deserializers.
+	wire unused_lane2_lp_p;
+	wire unused_lane2_lp_n;
+	reg [1:0] unused_lane2_lp_monitor /* synthesis syn_dont_touch = 1 */;
+	MIPI_IBUF u_unused_lane2_ibuf (
+		.I(1'b0), .IB(1'b0), .OEN(1'b1), .OENB(1'b1),
+		.IO(mipi_lane2_p), .IOB(mipi_lane2_n), .HSREN(1'b0),
+		.OL(unused_lane2_lp_p), .OB(unused_lane2_lp_n), .OH()
+	);
+	always @(posedge clk or negedge rst_n)
+		if (!rst_n) unused_lane2_lp_monitor <= 2'b00;
+		else        unused_lane2_lp_monitor <= {unused_lane2_lp_p, unused_lane2_lp_n};
+
+	wire unused_lane3_lp_p;
+	wire unused_lane3_lp_n;
+	reg [1:0] unused_lane3_lp_monitor /* synthesis syn_dont_touch = 1 */;
+	MIPI_IBUF u_unused_lane3_ibuf (
+		.I(1'b0), .IB(1'b0), .OEN(1'b1), .OENB(1'b1),
+		.IO(mipi_lane3_p), .IOB(mipi_lane3_n), .HSREN(1'b0),
+		.OL(unused_lane3_lp_p), .OB(unused_lane3_lp_n), .OH()
+	);
+	always @(posedge clk or negedge rst_n)
+		if (!rst_n) unused_lane3_lp_monitor <= 2'b00;
+		else        unused_lane3_lp_monitor <= {unused_lane3_lp_p, unused_lane3_lp_n};
 
 	// The D-PHY receiver uses MIPI IO, so HS input and termination follow the
 	// data-lane LP state. HS entry is LP11 -> LP01 -> LP00. Escape/LPDT entry is
