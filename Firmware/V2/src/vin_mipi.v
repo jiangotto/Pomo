@@ -22,10 +22,6 @@ module vin_mipi (
 	inout  wire         mipi_lane0_n,
 	inout  wire         mipi_lane1_p,
 	inout  wire         mipi_lane1_n,
-	inout  wire         mipi_lane2_p,
-	inout  wire         mipi_lane2_n,
-	inout  wire         mipi_lane3_p,
-	inout  wire         mipi_lane3_n,
 
 	// Video output: 1 pixel per beat, Y4
 	output wire         v_pclk,
@@ -60,16 +56,10 @@ module vin_mipi (
 		if(!rst_n)phy_fault_sync<=0;
 		else phy_fault_sync<={phy_fault_sync[0],receiver_stream_fault||receiver_train_failed};
 	assign v_stream_fault=converter_stream_fault||phy_fault_sync[1];
-	wire [3:0] mipi_data_p_all = {
-		mipi_lane3_p, mipi_lane2_p, mipi_lane1_p, mipi_lane0_p};
-	wire [3:0] mipi_data_n_all = {
-		mipi_lane3_n, mipi_lane2_n, mipi_lane1_n, mipi_lane0_n};
-	wire [`MIPI_RX_LANES-1:0] mipi_data_p_bus =
-		mipi_data_p_all[`MIPI_RX_LANES-1:0];
-	wire [`MIPI_RX_LANES-1:0] mipi_data_n_bus =
-		mipi_data_n_all[`MIPI_RX_LANES-1:0];
-	wire [`MIPI_RX_LANES*2-1:0] lp_data_out_bus;
-	wire [`MIPI_RX_LANES*16-1:0] dphy_data_bus;
+	wire [1:0] mipi_data_p_bus = {mipi_lane1_p, mipi_lane0_p};
+	wire [1:0] mipi_data_n_bus = {mipi_lane1_n, mipi_lane0_n};
+	wire [3:0] lp_data_out_bus;
+	wire [31:0] dphy_data_bus;
 
 	assign lp_data0_out = lp_data_out_bus[1:0];
 	reg        hs_en_reg;
@@ -82,8 +72,8 @@ module vin_mipi (
 	wire [15:0] o_wc;
 	wire [5:0]  o_sp_dt;
 	wire [15:0] o_sp_wc;
-	wire [`MIPI_RX_LANES*16-1:0] o_payload;
-	wire [`MIPI_RX_LANES*2-1:0]  o_payload_dv;
+	wire [31:0] o_payload;
+	wire [3:0]  o_payload_dv;
 	wire        ecc_ok;
 	wire        long_packet_done;
 	wire        payload_crc_ok;
@@ -109,12 +99,9 @@ module vin_mipi (
 	// MIPI PHY
 	// =========================================================================
 	mipi_dphy_rx_custom #(
-		.LANES    (`MIPI_RX_LANES),
 		.AUTO_TRAIN(`MIPI_RX_AUTO_TRAIN),
 		.IO_DELAY0(`MIPI_RX_IO_DELAY0),
-		.IO_DELAY1(`MIPI_RX_IO_DELAY1),
-		.IO_DELAY2(`MIPI_RX_IO_DELAY2),
-		.IO_DELAY3(`MIPI_RX_IO_DELAY3)
+		.IO_DELAY1(`MIPI_RX_IO_DELAY1)
 	) u_mipi_rx_custom (
 		.reset_n     (rx_stream_rst_n),
 		.mipi_clk_p  (mipi_clk_p),
@@ -125,8 +112,8 @@ module vin_mipi (
 		.lp_clk_in   (2'b00),
 		.lp_clk_dir  (1'b0),
 		.lp_data_out (lp_data_out_bus),
-		.lp_data_in  ({(`MIPI_RX_LANES*2){1'b0}}),
-		.lp_data_dir ({`MIPI_RX_LANES{1'b0}}),
+		.lp_data_in  (4'b0000),
+		.lp_data_dir (2'b00),
 		.clk_word    (clk_byte_out),
 		.data_out    (dphy_data_bus),
 		.hs_en       (hs_en_reg),
@@ -153,52 +140,6 @@ module vin_mipi (
         // Reserved generic LP long-packet monitor. Nothing consumes its outputs.
         .event_valid(), .event_type(), .event_data(), .long_length()
 	);
-
-	// Gowin only accepts IO_TYPE=MIPI on a pin backed by a MIPI primitive.
-	// Keep the PCB's unused lanes electrically configured as receive-only MIPI
-	// inputs without instantiating their deserializers or alignment logic.  The
-	// generate conditions disappear automatically when a lane becomes active.
-	generate
-		if (`MIPI_RX_LANES < 2) begin : g_unused_lane1
-			wire unused_lp_p;
-			wire unused_lp_n;
-			reg [1:0] lp_monitor /* synthesis syn_dont_touch = 1 */;
-			MIPI_IBUF u_unused_lane_ibuf (
-				.I(1'b0), .IB(1'b0), .OEN(1'b1), .OENB(1'b1),
-				.IO(mipi_lane1_p), .IOB(mipi_lane1_n), .HSREN(1'b0),
-				.OL(unused_lp_p), .OB(unused_lp_n), .OH()
-			);
-			always @(posedge clk or negedge rst_n)
-				if (!rst_n) lp_monitor <= 2'b00;
-				else        lp_monitor <= {unused_lp_p, unused_lp_n};
-		end
-		if (`MIPI_RX_LANES < 4) begin : g_unused_lane2
-			wire unused_lp_p;
-			wire unused_lp_n;
-			reg [1:0] lp_monitor /* synthesis syn_dont_touch = 1 */;
-			MIPI_IBUF u_unused_lane_ibuf (
-				.I(1'b0), .IB(1'b0), .OEN(1'b1), .OENB(1'b1),
-				.IO(mipi_lane2_p), .IOB(mipi_lane2_n), .HSREN(1'b0),
-				.OL(unused_lp_p), .OB(unused_lp_n), .OH()
-			);
-			always @(posedge clk or negedge rst_n)
-				if (!rst_n) lp_monitor <= 2'b00;
-				else        lp_monitor <= {unused_lp_p, unused_lp_n};
-		end
-		if (`MIPI_RX_LANES < 4) begin : g_unused_lane3
-			wire unused_lp_p;
-			wire unused_lp_n;
-			reg [1:0] lp_monitor /* synthesis syn_dont_touch = 1 */;
-			MIPI_IBUF u_unused_lane_ibuf (
-				.I(1'b0), .IB(1'b0), .OEN(1'b1), .OENB(1'b1),
-				.IO(mipi_lane3_p), .IOB(mipi_lane3_n), .HSREN(1'b0),
-				.OL(unused_lp_p), .OB(unused_lp_n), .OH()
-			);
-			always @(posedge clk or negedge rst_n)
-				if (!rst_n) lp_monitor <= 2'b00;
-				else        lp_monitor <= {unused_lp_p, unused_lp_n};
-		end
-	endgenerate
 
 	// The D-PHY receiver uses MIPI IO, so HS input and termination follow the
 	// data-lane LP state. HS entry is LP11 -> LP01 -> LP00. Escape/LPDT entry is
@@ -264,7 +205,6 @@ module vin_mipi (
 	// Protocol parser
 	// =========================================================================
 	mipi_dsi_rx_custom #(
-		.LANES    (`MIPI_RX_LANES),
 		.CHECK_CRC(1) // Validate HS payload CRC16, including during eye training.
 	) u_mipi_protocol (
 		.reset_n   (rx_stream_rst_n),
@@ -297,8 +237,8 @@ module vin_mipi (
 	reg [5:0]  o_dt_dl;
 	reg [15:0] o_wc_dl;
 	reg [5:0]  o_sp_dt_dl;
-	reg [`MIPI_RX_LANES*16-1:0] o_payload_dl;
-	reg [`MIPI_RX_LANES*2-1:0]  o_payload_dv_dl;
+	reg [31:0] o_payload_dl;
+	reg [3:0]  o_payload_dv_dl;
 
 	always @(posedge clk_byte_out or negedge rx_stream_rst_n) begin
 		if (!rx_stream_rst_n) begin
@@ -307,8 +247,8 @@ module vin_mipi (
 			o_dt_dl         <= 6'd0;
 			o_wc_dl         <= 16'd0;
 			o_sp_dt_dl      <= 6'd0;
-			o_payload_dl    <= {(`MIPI_RX_LANES*16){1'b0}};
-			o_payload_dv_dl <= {(`MIPI_RX_LANES*2){1'b0}};
+			o_payload_dl    <= 32'b0;
+			o_payload_dv_dl <= 4'b0000;
 		end else begin
 			o_sp_en_dl      <= o_sp_en & ecc_ok;
 			o_lp_av_en_dl   <= o_lp_av_en & ecc_ok;
@@ -337,9 +277,7 @@ module vin_mipi (
 	wire tcon_power_request;
 	assign v_power_request = tcon_power_request && receiver_trained && pixel_pll_ready && lock;
 
-	mipi_pll_odiv_ctrl #(
-		.LANES (`MIPI_RX_LANES)
-	) u_pixel_pll_ctrl (
+	mipi_pll_odiv_ctrl u_pixel_pll_ctrl (
 		.clk_ref   (clk),
 		.clk_byte  (clk_byte_out),
 		.rst_n     (rst_n),
@@ -350,31 +288,13 @@ module vin_mipi (
 	);
 
 
-	// The 1:16 word clock transports 16 bits per lane each cycle.  Select the
-	// compile-time PLL ratio that converts aggregate link throughput to one
-	// RGB888 pixel per pixel-clock cycle.  Only one branch is elaborated, so the
-	// three supported configurations still consume one physical PLLVR.
-	generate
-		if (`MIPI_RX_LANES == 1) begin : g_pixel_pll_1lane
-			Gowin_PLLVR_M2D3 u_pll_v_pclk(
-				.clkout (clk_pixel_out), .lock (lock),
-				.reset (pixel_pll_reset), .clkin (clk_byte_out),
-				.odsel (pixel_pll_odsel)
-			);
-		end else if (`MIPI_RX_LANES == 2) begin : g_pixel_pll_2lane
-			Gowin_PLLVR_M4D3 u_pll_v_pclk(
-				.clkout (clk_pixel_out), .lock (lock),
-				.reset (pixel_pll_reset), .clkin (clk_byte_out),
-				.odsel (pixel_pll_odsel)
-			);
-		end else begin : g_pixel_pll_4lane
-			Gowin_PLLVR_M8D3 u_pll_v_pclk(
-				.clkout (clk_pixel_out), .lock (lock),
-				.reset (pixel_pll_reset), .clkin (clk_byte_out),
-				.odsel (pixel_pll_odsel)
-			);
-		end
-	endgenerate
+	// The fixed two-lane, 1:16 link delivers 32 bits per word clock.  M4D3
+	// converts that stream to one RGB888 pixel per pixel-clock cycle.
+	Gowin_PLLVR_M4D3 u_pll_v_pclk(
+		.clkout (clk_pixel_out), .lock (lock),
+		.reset (pixel_pll_reset), .clkin (clk_byte_out),
+		.odsel (pixel_pll_odsel)
+	);
 
 	assign v_pclk = clk_pixel_out;
 
@@ -472,7 +392,6 @@ module vin_mipi (
 //    );
 
 	mipi_b2p_custom #(
-		.LANES        (`MIPI_RX_LANES),
 		.HSYNC_WIDTH (`DEFAULT_HSYNC),   // hsync pulse width in pixel clocks
 		.VSYNC_LINES (`DEFAULT_VSYNC)    // vsync pulse width in pixel clocks
 	) u_pixel_converter (

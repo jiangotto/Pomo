@@ -11,7 +11,7 @@ module test_mipi_pixel_fifo;
     reg[3:0] dv=0;
     wire de,fault;wire[23:0] pixel;
     GSR GSR(.GSRI(1'b1));
-    mipi_b2p_custom #(.LANES(2),.HSYNC_WIDTH(4)) dut(
+    mipi_b2p_custom #(.HSYNC_WIDTH(4)) dut(
         .clk_byte(b),.rst_n_byte(r),.clk_pixel(p),.rst_n_pixel(r),
         .i_sp_en(sp),.i_sp_dt(sd),.i_lp_av_en(av),.i_dt(6'h3e),.i_wc(wc),
         .i_payload(payload),.i_payload_dv(dv),.i_stream_reset(1'b0),

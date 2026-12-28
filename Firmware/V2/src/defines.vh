@@ -20,18 +20,10 @@
 `define PMIC_SY7636A
 
 // === MIPI D-PHY receive configuration ===
-// The V2 PCB routes all four data lanes.  Keep the electrical pin mapping in
-// Pomo.cst and select the active lane count here. Use 1 or 2 for normal
-// builds. The PHY, protocol parser, byte-to-pixel path and pixel PLL are all
-// selected at compile time from this setting. Select the matching
-// Pomo_1lane.sdc or Pomo_2lane.sdc in Pomo.gprj as well. The 4-lane
-// implementation is retained for development but is not a validated build
-// option: it has not worked reliably on hardware and nearly fills the FPGA.
-`define MIPI_RX_LANES       2
+// Pomo V2 uses a fixed two-lane MIPI D-PHY receiver.  The PHY, protocol
+// parser, byte-to-pixel path and pixel PLL all use the two-lane configuration.
 `define MIPI_RX_IO_DELAY0   46
 `define MIPI_RX_IO_DELAY1   46
-`define MIPI_RX_IO_DELAY2   46
-`define MIPI_RX_IO_DELAY3   46
 // Boot-time CRC eye scan. The static values remain safe fallback points if no
 // sufficiently wide error-free interval is found on a lane.
 `define MIPI_RX_AUTO_TRAIN  1

@@ -31,14 +31,13 @@ def main():
         run("vlib", ["work"], "vlib.log")
     run("vlog", ["-sv", out / "reference.v", src / "mipi_dsi_rx_custom.v",
                  scripts / "test_hs_crc.sv"], "compile.log")
-    for lanes in (1, 2, 4):
-        for crc in (0, 1):
-            log = run("vsim", ["-c", "-onfinish", "exit", f"-gN={lanes}", f"-gCRC_CHECK={crc}",
-                               "work.test_hs_crc", "-do", "onbreak {quit -code 1}; run -all; quit -f"],
-                      f"lanes{lanes}-crc{crc}.log")
-            if "HS_CRC_EQ_PASS" not in log or "** Fatal" in log:
-                raise RuntimeError(log)
-            print(f"HS_CRC_EQ_PASS lanes={lanes} CRC_CHECK={crc}", flush=True)
+    for crc in (0, 1):
+        log = run("vsim", ["-c", "-onfinish", "exit", f"-gCRC_CHECK={crc}",
+                            "work.test_hs_crc", "-do", "onbreak {quit -code 1}; run -all; quit -f"],
+                  f"lanes2-crc{crc}.log")
+        if "HS_CRC_EQ_PASS" not in log or "** Fatal" in log:
+            raise RuntimeError(log)
+        print(f"HS_CRC_EQ_PASS lanes=2 CRC_CHECK={crc}", flush=True)
 
 
 if __name__ == "__main__":

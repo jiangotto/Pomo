@@ -2,39 +2,36 @@
 //
 // This source describes Open Hardware and is licensed under the CERN-OHL-S v2.
 //
-// Parameterizable Gowin MIPI D-PHY receive front end.  This module intentionally
+// Fixed two-lane Gowin MIPI D-PHY receive front end.  This module intentionally
 // contains only the physical receive and D-PHY SoT/lane alignment layers; DSI
 // packet decoding belongs in the protocol layer above it.
 //
-// The implementation is currently for the 1:16 D-PHY mode used by Pomo.  LANES
-// may be 1, 2, or 4.  Each lane finds the D-PHY SoT sync byte (8'hB8) from the
-// serial bit stream and writes subsequent 16-bit words into a small elastic
-// FIFO.  A word is released only when every enabled lane has one available, so
-// lane skew is removed without a lane-specific fixed-cycle correction.
+// The implementation is for the 1:16 D-PHY mode used by Pomo.  Each lane finds
+// the D-PHY SoT sync byte (8'hB8) from the serial bit stream and writes
+// subsequent 16-bit words into a small elastic FIFO.  A word is released only
+// when both lanes have one available, so lane skew is removed without a
+// lane-specific fixed-cycle correction.
 
 `timescale 1ns / 1ps
 
 module mipi_dphy_rx_custom #(
-	parameter integer LANES     = 2,
 	parameter integer AUTO_TRAIN = 1,
 	parameter integer IO_DELAY0 = 0,
-	parameter integer IO_DELAY1 = 0,
-	parameter integer IO_DELAY2 = 0,
-	parameter integer IO_DELAY3 = 0
+	parameter integer IO_DELAY1 = 0
 ) (
 	input  wire                    reset_n,
 
 	inout  wire                    mipi_clk_p,
 	inout  wire                    mipi_clk_n,
-	inout  wire [LANES-1:0]        mipi_data_p,
-	inout  wire [LANES-1:0]        mipi_data_n,
+	inout  wire [1:0]              mipi_data_p,
+	inout  wire [1:0]              mipi_data_n,
 
 	input  wire [1:0]              lp_clk_in,
 	input  wire                    lp_clk_dir,
 	output wire [1:0]              lp_clk_out,
-	input  wire [LANES*2-1:0]      lp_data_in,
-	input  wire [LANES-1:0]        lp_data_dir,
-	output wire [LANES*2-1:0]      lp_data_out,
+	input  wire [3:0]              lp_data_in,
+	input  wire [1:0]              lp_data_dir,
+	output wire [3:0]              lp_data_out,
 
 	input  wire                    hs_en,
 	input  wire                    clk_term_en,
@@ -44,7 +41,7 @@ module mipi_dphy_rx_custom #(
 	input  wire                    train_packet_good,
 
 	output wire                    clk_word,
-	output wire [LANES*16-1:0]     data_out,
+	output wire [31:0]             data_out,
 	output wire                    ready,
 	output wire                    trained,
 	output wire                    train_failed,
@@ -53,16 +50,16 @@ module mipi_dphy_rx_custom #(
 
 	wire hs_clk;
 	wire hs_clk_gated;
-	wire [LANES-1:0] hs_data;
-	wire [LANES*16-1:0] raw_words;
-	wire [LANES-1:0] lane_locked;
-	wire [LANES-1:0] lane_empty;
-	wire [LANES-1:0] lane_overflow;
+	wire [1:0] hs_data;
+	wire [31:0] raw_words;
+	wire [1:0] lane_locked;
+	wire [1:0] lane_empty;
+	wire [1:0] lane_overflow;
 	wire training_discard;
-	wire [LANES*16-1:0] lane_words;
+	wire [31:0] lane_words;
 	wire delay_dynamic;
-	wire [LANES-1:0] delay_setn;
-	wire [LANES-1:0] delay_value;
+	wire [1:0] delay_setn;
+	wire [1:0] delay_value;
 	wire all_locked = &lane_locked;
 	wire all_valid  = ~(|lane_empty);
 	wire take_word  = hs_en && all_locked && all_valid && !(|lane_overflow);
@@ -70,8 +67,8 @@ module mipi_dphy_rx_custom #(
 	// is local to one burst cannot wait for another clk_word edge to observe
 	// hs_en=0; clear it asynchronously as soon as LP signalling ends the burst.
 	wire burst_reset_n = reset_n && hs_en && !training_discard;
-	reg [LANES*16-1:0] output_pipe0;
-	reg [LANES*16-1:0] output_pipe1;
+	reg [31:0] output_pipe0;
+	reg [31:0] output_pipe1;
 
 	// Gowin IO-logic simulation models resolve the device-wide reset through
 	// an instance named GSR. The generated IP uses the same always-enabled
@@ -132,8 +129,6 @@ module mipi_dphy_rx_custom #(
 			case (lane)
 				0: lane_delay = IO_DELAY0;
 				1: lane_delay = IO_DELAY1;
-				2: lane_delay = IO_DELAY2;
-				3: lane_delay = IO_DELAY3;
 				default: lane_delay = 0;
 			endcase
 		end
@@ -141,7 +136,7 @@ module mipi_dphy_rx_custom #(
 
 	genvar lane;
 	generate
-		for (lane = 0; lane < LANES; lane = lane + 1) begin : g_lane
+		for (lane = 0; lane < 2; lane = lane + 1) begin : g_lane
 			MIPI_IBUF u_data_ibuf (
 				.I    (lp_data_in[lane*2+1]),
 				.IB   (lp_data_in[lane*2]),
@@ -168,9 +163,7 @@ module mipi_dphy_rx_custom #(
 				.raw_word(raw_words[lane*16 +: 16])
 			);
 
-			mipi_dphy_lane_aligner_custom #(
-				.FIFO_DEPTH(LANES == 4 ? 3 : 2)
-			) u_aligner (
+			mipi_dphy_lane_aligner_custom u_aligner (
 				.reset_n (burst_reset_n),
 				.clk_word(clk_word),
 				.hs_en   (hs_en),
@@ -190,8 +183,8 @@ module mipi_dphy_rx_custom #(
 	// ready assertion and the first word containing the sync byte.
 	always @(posedge clk_word or negedge burst_reset_n) begin
 		if (!burst_reset_n) begin
-			output_pipe0 <= {(LANES*16){1'b0}};
-			output_pipe1 <= {(LANES*16){1'b0}};
+			output_pipe0 <= 32'b0;
+			output_pipe1 <= 32'b0;
 		end else if (take_word) begin
 			output_pipe0 <= lane_words;
 			output_pipe1 <= output_pipe0;
@@ -205,9 +198,7 @@ module mipi_dphy_rx_custom #(
 	generate
 		if (AUTO_TRAIN != 0) begin : g_iodelay_training
 			mipi_iodelay_packet_trainer_custom #(
-				.LANES(LANES),
-				.FALLBACK0(IO_DELAY0), .FALLBACK1(IO_DELAY1),
-				.FALLBACK2(IO_DELAY2), .FALLBACK3(IO_DELAY3)
+				.FALLBACK0(IO_DELAY0), .FALLBACK1(IO_DELAY1)
 			) u_trainer (
 				.reset_n(reset_n), .clk_word(clk_word), .hs_en(hs_en),
 				.retrain_request(retrain_request),
@@ -220,22 +211,13 @@ module mipi_dphy_rx_custom #(
 			);
 		end else begin : g_static_iodelay
 			assign delay_dynamic = 1'b0;
-			assign delay_setn = {LANES{1'b0}};
-			assign delay_value = {LANES{1'b0}};
+			assign delay_setn = 2'b00;
+			assign delay_value = 2'b00;
 			assign trained = 1'b1;
 			assign train_failed = 1'b0;
 			assign training_discard = 1'b0;
 		end
 	endgenerate
-
-	// Invalid values should fail loudly in simulation and are rejected before
-	// this block is ever used in the production project.
-	initial begin
-		if ((LANES != 1) && (LANES != 2) && (LANES != 4)) begin
-			$display("ERROR: mipi_dphy_rx_custom LANES must be 1, 2, or 4");
-			$finish;
-		end
-	end
 
 endmodule
 
@@ -285,228 +267,7 @@ module mipi_dphy_lane_deserializer_custom #(
 endmodule
 
 
-// Boot-time per-lane input-delay calibration.  It scores only SoT acquisition
-// close to the beginning of each HS burst; a later 8'hB8 occurring naturally
-// in video payload therefore cannot turn a bad tap into a good one.
-module mipi_iodelay_trainer_custom #(
-	parameter integer LANES = 2,
-	parameter integer FALLBACK0 = 46,
-	parameter integer FALLBACK1 = 46,
-	parameter integer FALLBACK2 = 46,
-	parameter integer FALLBACK3 = 46,
-	parameter integer TEST_BURSTS = 8,
-	parameter integer EARLY_WORDS = 24
-) (
-	input  wire                    reset_n,
-	input  wire                    clk_word,
-	input  wire                    hs_en,
-	input  wire [LANES-1:0]        lane_locked,
-	output reg                     delay_dynamic,
-	output reg  [LANES-1:0]        delay_setn,
-	output reg  [LANES-1:0]        delay_value,
-	output reg                     trained,
-	output reg                     failed
-);
-	localparam [3:0] S_LOAD       = 4'd0;
-	localparam [3:0] S_ZERO_HIGH  = 4'd1;
-	localparam [3:0] S_ZERO_LOW   = 4'd2;
-	localparam [3:0] S_MEASURE    = 4'd3;
-	localparam [3:0] S_INC_HIGH   = 4'd4;
-	localparam [3:0] S_INC_LOW    = 4'd5;
-	localparam [3:0] S_SET_HIGH   = 4'd6;
-	localparam [3:0] S_SET_LOW    = 4'd7;
-	localparam [3:0] S_DONE       = 4'd8;
-
-	reg [3:0] state;
-	reg [1:0] selected_lane;
-	reg [6:0] step_count;
-	reg [6:0] current_tap;
-	reg [6:0] target_tap;
-	reg [6:0] run_start;
-	reg [7:0] run_length;
-	reg [6:0] best_start;
-	reg [7:0] best_length;
-	reg [3:0] burst_count;
-	reg [3:0] success_count;
-	reg [5:0] early_count;
-	reg       hs_en_d;
-	reg       burst_active;
-	reg       burst_success;
-
-	wire selected_locked = lane_locked[selected_lane];
-	wire tap_good = (success_count + (burst_success ? 1'b1 : 1'b0)) >= (TEST_BURSTS - 1);
-	wire [7:0] candidate_length = run_length + 1'b1;
-	wire [6:0] candidate_start = (run_length == 0) ? current_tap : run_start;
-	wire candidate_is_best = tap_good && (candidate_length > best_length);
-	wire [7:0] final_best_length = candidate_is_best ? candidate_length : best_length;
-	wire [6:0] final_best_start = candidate_is_best ? candidate_start : best_start;
-
-	function [6:0] fallback_tap;
-		input [1:0] lane_number;
-		begin
-			case (lane_number)
-				2'd0: fallback_tap = FALLBACK0[6:0];
-				2'd1: fallback_tap = FALLBACK1[6:0];
-				2'd2: fallback_tap = FALLBACK2[6:0];
-				default: fallback_tap = FALLBACK3[6:0];
-			endcase
-		end
-	endfunction
-
-	// One-cycle setup helpers for a fresh tap measurement.
-	task clear_measurement;
-		begin
-			burst_count <= 0;
-			success_count <= 0;
-			early_count <= 0;
-			burst_active <= 0;
-			burst_success <= 0;
-		end
-	endtask
-
-	always @(posedge clk_word or negedge reset_n) begin
-		if (!reset_n) begin
-			state <= S_LOAD;
-			selected_lane <= 0;
-			step_count <= 0;
-			current_tap <= 0;
-			target_tap <= 0;
-			run_start <= 0;
-			run_length <= 0;
-			best_start <= 0;
-			best_length <= 0;
-			burst_count <= 0;
-			success_count <= 0;
-			early_count <= 0;
-			hs_en_d <= 0;
-			burst_active <= 0;
-			burst_success <= 0;
-			delay_dynamic <= 0;
-			delay_setn <= {LANES{1'b1}};
-			delay_value <= 0;
-			trained <= 0;
-			failed <= 0;
-		end else begin
-			hs_en_d <= hs_en;
-			case (state)
-				S_LOAD: begin
-					// SDTAP low loads each primitive's C_STATIC_DLY before
-					// dynamic stepping is enabled on the following clock.
-					delay_dynamic <= 1'b0;
-					delay_value <= 0;
-					step_count <= 0;
-					state <= S_ZERO_HIGH;
-				end
-				S_ZERO_HIGH: begin
-					delay_dynamic <= 1'b1;
-					delay_setn <= {LANES{1'b1}};
-					delay_value <= {LANES{1'b1}};
-					state <= S_ZERO_LOW;
-				end
-				S_ZERO_LOW: begin
-					delay_value <= 0;
-					if (step_count == 7'd126) begin
-						current_tap <= 0;
-						selected_lane <= 0;
-						run_length <= 0;
-						best_length <= 0;
-						clear_measurement;
-						state <= S_MEASURE;
-					end else begin
-						step_count <= step_count + 1'b1;
-						state <= S_ZERO_HIGH;
-					end
-				end
-				S_MEASURE: begin
-					if (hs_en && !hs_en_d) begin
-						burst_active <= 1'b1;
-						burst_success <= 1'b0;
-						early_count <= 0;
-					end else if (burst_active && hs_en && early_count < EARLY_WORDS) begin
-						early_count <= early_count + 1'b1;
-						if (selected_locked)
-							burst_success <= 1'b1;
-					end
-
-					if (!hs_en && hs_en_d && burst_active) begin
-						burst_active <= 1'b0;
-						if (burst_success)
-							success_count <= success_count + 1'b1;
-						if (burst_count == TEST_BURSTS - 1) begin
-							if (tap_good) begin
-								if (run_length == 0) run_start <= current_tap;
-								run_length <= candidate_length;
-								if (candidate_is_best) begin
-									best_start <= candidate_start;
-									best_length <= candidate_length;
-								end
-							end else begin
-								run_length <= 0;
-							end
-
-							if (current_tap == 7'd127) begin
-								if (final_best_length != 0)
-									target_tap <= final_best_start + final_best_length[7:1];
-								else begin
-									target_tap <= fallback_tap(selected_lane);
-									failed <= 1'b1;
-								end
-								state <= S_SET_HIGH;
-							end else begin
-								state <= S_INC_HIGH;
-							end
-							clear_measurement;
-						end else begin
-							burst_count <= burst_count + 1'b1;
-						end
-					end
-				end
-				S_INC_HIGH: begin
-					delay_setn <= 0;
-					delay_value <= ({{(LANES-1){1'b0}},1'b1} << selected_lane);
-					state <= S_INC_LOW;
-				end
-				S_INC_LOW: begin
-					delay_value <= 0;
-					current_tap <= current_tap + 1'b1;
-					state <= S_MEASURE;
-				end
-				S_SET_HIGH: begin
-					if (current_tap == target_tap) begin
-						if (selected_lane == LANES - 1) begin
-							trained <= 1'b1;
-							state <= S_DONE;
-						end else begin
-							selected_lane <= selected_lane + 1'b1;
-							current_tap <= 0;
-							run_length <= 0;
-							best_length <= 0;
-							clear_measurement;
-							state <= S_MEASURE;
-						end
-					end else begin
-						delay_setn <= {LANES{1'b1}};
-						delay_value <= ({{(LANES-1){1'b0}},1'b1} << selected_lane);
-						state <= S_SET_LOW;
-					end
-				end
-				S_SET_LOW: begin
-					delay_value <= 0;
-					current_tap <= current_tap - 1'b1;
-					state <= S_SET_HIGH;
-				end
-				default: begin
-					delay_value <= 0;
-					trained <= 1'b1;
-					state <= S_DONE;
-				end
-			endcase
-		end
-	end
-endmodule
-
-
-// Boot-time per-lane eye scan using the DSI protocol decoder as the checker.
+// Boot-time two-lane eye scan using the DSI protocol decoder as the checker.
 // A tap scores only when complete long packets have valid header ECC and
 // payload CRC. No pixel format, resolution, or word count is assumed.
 //
@@ -514,11 +275,8 @@ endmodule
 // fallback (or already trained) tap.  This keeps the combined packet checker
 // usable while each lane is scanned independently.
 module mipi_iodelay_packet_trainer_custom #(
-	parameter integer LANES = 2,
 	parameter integer FALLBACK0 = 46,
 	parameter integer FALLBACK1 = 46,
-	parameter integer FALLBACK2 = 46,
-	parameter integer FALLBACK3 = 46,
 	parameter integer PACKETS_PER_TAP = 32,
 	parameter integer PACKET_TIMEOUT_WORDS = 65535,
 	parameter integer MIN_EYE_TAPS = 3
@@ -531,8 +289,8 @@ module mipi_iodelay_packet_trainer_custom #(
 	input  wire                    packet_done,
 	input  wire                    packet_good,
 	output reg                     delay_dynamic,
-	output reg  [LANES-1:0]        delay_setn,
-	output reg  [LANES-1:0]        delay_value,
+	output reg  [1:0]              delay_setn,
+	output reg  [1:0]              delay_value,
 	output reg                     trained,
 	output reg                     failed,
 	output reg                     discard_burst
@@ -576,9 +334,7 @@ module mipi_iodelay_packet_trainer_custom #(
 		begin
 			case (lane_number)
 				2'd0: fallback_tap = FALLBACK0[6:0];
-				2'd1: fallback_tap = FALLBACK1[6:0];
-				2'd2: fallback_tap = FALLBACK2[6:0];
-				default: fallback_tap = FALLBACK3[6:0];
+				default: fallback_tap = FALLBACK1[6:0];
 			endcase
 		end
 	endfunction
@@ -611,7 +367,7 @@ module mipi_iodelay_packet_trainer_custom #(
 			in_run <= 0;
 			best_valid <= 0;
 			delay_dynamic <= 0;
-			delay_setn <= {LANES{1'b1}};
+			delay_setn <= 2'b11;
 			delay_value <= 0;
 			trained <= 0;
 			failed <= 0;
@@ -647,9 +403,8 @@ module mipi_iodelay_packet_trainer_custom #(
 						timeout_count <= 0;
 						state <= S_WAIT_LOW;
 					end else begin
-						delay_setn <= {LANES{1'b1}};
-						delay_value <=
-							({{(LANES-1){1'b0}},1'b1} << selected_lane);
+						delay_setn <= 2'b11;
+						delay_value <= (2'b01 << selected_lane);
 						state <= S_ZERO_LOW;
 					end
 				end
@@ -743,8 +498,8 @@ module mipi_iodelay_packet_trainer_custom #(
 				end
 
 				S_INC_HIGH: begin
-					delay_setn <= {LANES{1'b0}};
-					delay_value <= ({{(LANES-1){1'b0}},1'b1} << selected_lane);
+					delay_setn <= 2'b00;
+					delay_value <= (2'b01 << selected_lane);
 					state <= S_INC_LOW;
 				end
 
@@ -763,9 +518,8 @@ module mipi_iodelay_packet_trainer_custom #(
 						timeout_count <= 0;
 						state <= S_FINAL_LOW;
 					end else begin
-						delay_setn <= {LANES{1'b1}};
-						delay_value <=
-							({{(LANES-1){1'b0}},1'b1} << selected_lane);
+						delay_setn <= 2'b11;
+						delay_value <= (2'b01 << selected_lane);
 						state <= S_SET_LOW;
 					end
 				end
@@ -786,7 +540,7 @@ module mipi_iodelay_packet_trainer_custom #(
 
 				S_FINAL_LOCK: begin
 					if (link_ready) begin
-						if (selected_lane == LANES - 1) begin
+						if (selected_lane == 2'd1) begin
 							trained <= 1'b1;
 							state <= S_DONE;
 						end else begin
@@ -850,9 +604,7 @@ endmodule
 
 // Pure digital alignment block. Keeping it separate from the Gowin primitives
 // makes its exhaustive and randomized simulation independent of the PHY model.
-module mipi_dphy_lane_aligner_custom #(
-	parameter integer FIFO_DEPTH = 2
-) (
+module mipi_dphy_lane_aligner_custom (
 	input  wire        reset_n,
 	input  wire        clk_word,
 	input  wire        hs_en,
@@ -934,84 +686,37 @@ module mipi_dphy_lane_aligner_custom #(
 		end
 	end
 
-	generate
-		if (FIFO_DEPTH == 2) begin : g_fifo2
-			reg [15:0] fifo0, fifo1;
-			reg read_pointer;
-			// 00=empty, 01=one word, 11=full.
-			reg [1:0] fifo_occupancy;
-			wire write_pointer = read_pointer ^
-				(fifo_occupancy[0] && !fifo_occupancy[1]);
-			assign empty = (fifo_occupancy == 2'b00);
-			assign queue_can_push = !fifo_occupancy[1] || pop;
-			always @* data_out = read_pointer ? fifo1 : fifo0;
-			always @(posedge clk_word or negedge reset_n) begin
-				if (!reset_n) begin
-					read_pointer <= 1'b0;
-					fifo_occupancy <= 2'b00;
-					fifo0 <= 16'd0;
-					fifo1 <= 16'd0;
-				end else if (!hs_en) begin
-					read_pointer <= 1'b0;
-					fifo_occupancy <= 2'b00;
-				end else begin
-					if (push) begin
-						if (write_pointer) fifo1 <= push_data;
-						else               fifo0 <= push_data;
-					end
-					if (pop) read_pointer <= ~read_pointer;
-					case ({push, pop})
-						2'b10: fifo_occupancy <= {fifo_occupancy[0], 1'b1};
-						2'b01: fifo_occupancy <= {1'b0, fifo_occupancy[1]};
-						default: fifo_occupancy <= fifo_occupancy;
-					endcase
-				end
+	reg [15:0] fifo0, fifo1;
+	reg read_pointer;
+	// 00=empty, 01=one word, 11=full.
+	reg [1:0] fifo_occupancy;
+	wire write_pointer = read_pointer ^
+		(fifo_occupancy[0] && !fifo_occupancy[1]);
+	assign empty = (fifo_occupancy == 2'b00);
+	assign queue_can_push = !fifo_occupancy[1] || pop;
+	always @* data_out = read_pointer ? fifo1 : fifo0;
+	always @(posedge clk_word or negedge reset_n) begin
+		if (!reset_n) begin
+			read_pointer <= 1'b0;
+			fifo_occupancy <= 2'b00;
+			fifo0 <= 16'd0;
+			fifo1 <= 16'd0;
+		end else if (!hs_en) begin
+			read_pointer <= 1'b0;
+			fifo_occupancy <= 2'b00;
+		end else begin
+			if (push) begin
+				if (write_pointer) fifo1 <= push_data;
+				else               fifo0 <= push_data;
 			end
-		end else begin : g_fifo3
-			reg [15:0] fifo0, fifo1, fifo2;
-			reg [1:0] read_pointer, write_pointer;
-			// Thermometer fill: 000, 001, 011, 111.
-			reg [2:0] occupancy;
-			assign empty = !occupancy[0];
-			assign queue_can_push = !occupancy[2] || pop;
-			always @* begin
-				case (read_pointer)
-					2'd0: data_out = fifo0;
-					2'd1: data_out = fifo1;
-					default: data_out = fifo2;
-				endcase
-			end
-			always @(posedge clk_word or negedge reset_n) begin
-				if (!reset_n) begin
-					read_pointer <= 2'd0;
-					write_pointer <= 2'd0;
-					occupancy <= 3'd0;
-					fifo0 <= 16'd0; fifo1 <= 16'd0; fifo2 <= 16'd0;
-				end else if (!hs_en) begin
-					read_pointer <= 2'd0;
-					write_pointer <= 2'd0;
-					occupancy <= 3'd0;
-				end else begin
-					if (push) begin
-						case (write_pointer)
-							2'd0: fifo0 <= push_data;
-							2'd1: fifo1 <= push_data;
-							default: fifo2 <= push_data;
-						endcase
-						write_pointer <= {write_pointer[0],
-							~(write_pointer[1] | write_pointer[0])};
-					end
-					if (pop) read_pointer <= {read_pointer[0],
-						~(read_pointer[1] | read_pointer[0])};
-					case ({push, pop})
-						2'b10: occupancy <= {occupancy[1:0], 1'b1};
-						2'b01: occupancy <= {1'b0, occupancy[2:1]};
-						default: occupancy <= occupancy;
-					endcase
-				end
-			end
+			if (pop) read_pointer <= ~read_pointer;
+			case ({push, pop})
+				2'b10: fifo_occupancy <= {fifo_occupancy[0], 1'b1};
+				2'b01: fifo_occupancy <= {1'b0, fifo_occupancy[1]};
+				default: fifo_occupancy <= fifo_occupancy;
+			endcase
 		end
-	endgenerate
+	end
 
 	always @(posedge clk_word or negedge reset_n) begin
 		if (!reset_n) begin

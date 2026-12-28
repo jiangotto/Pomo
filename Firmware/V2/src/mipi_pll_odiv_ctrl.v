@@ -1,9 +1,7 @@
-// Measure the MIPI 1:16 word clock against the 27 MHz system clock and select
-// the PLLVR ODIV for the active lane count.  RGB888 carries 24 bits/pixel, so
-// pixel clock = word clock * LANES * 16 / 24 = word clock * 2*LANES/3.
-module mipi_pll_odiv_ctrl #(
-	parameter integer LANES = 2
-) (
+// Measure the fixed two-lane MIPI 1:16 word clock against the 27 MHz system
+// clock and select the PLLVR ODIV.  RGB888 carries 24 bits/pixel, so
+// pixel clock = word clock * 2 * 16 / 24 = word clock * 4 / 3.
+module mipi_pll_odiv_ctrl (
 	input  wire       clk_ref,
 	input  wire       clk_byte,
 	input  wire       rst_n,
@@ -12,7 +10,7 @@ module mipi_pll_odiv_ctrl #(
 	output reg        pll_reset,
 	output reg        pll_ready
 );
-	// 21 bits retain all thresholds, including /2 with a 1-lane clock.
+	// 21 bits retain all thresholds.
 	// One wrap per 65536 reference cycles would require 864 MHz word clock.
 	localparam COUNT_BITS = 21;
 	reg [COUNT_BITS-1:0] byte_count;
@@ -51,35 +49,23 @@ module mipi_pll_odiv_ctrl #(
 	end
 
 	wire [COUNT_BITS-1:0] measured_delta = count_now - count_previous;
-	// Scale constant thresholds instead of scaling the measured bus.
-	function [COUNT_BITS-1:0] lane_threshold;
-		input [COUNT_BITS-1:0] threshold;
-		begin
-			case (LANES)
-				1: lane_threshold = threshold << 1;
-				4: lane_threshold = (threshold + 1'b1) >> 1;
-				default: lane_threshold = threshold;
-			endcase
-		end
-	endfunction
-
 	// PLLVR ODSEL encoding from UG286 table 5-6. Thresholds correspond to a
-	// 65536-cycle measurement window at 27 MHz after lane normalization. Match
+	// 65536-cycle measurement window at 27 MHz for the two-lane configuration. Match
 	// the Gowin IP Generator by selecting the smallest supported ODIV that puts
 	// the VCO at or above 600 MHz.
 	function [5:0] choose_odsel;
 		input [COUNT_BITS-1:0] byte_edges;
 		begin
-			if      (byte_edges >= lane_threshold(21'd546134)) choose_odsel = 6'b111111; // /2
-			else if (byte_edges >= lane_threshold(21'd273067)) choose_odsel = 6'b111110; // /4
-			else if (byte_edges >= lane_threshold(21'd136534)) choose_odsel = 6'b111100; // /8
-			else if (byte_edges >= lane_threshold(21'd68267))  choose_odsel = 6'b111000; // /16
-			else if (byte_edges >= lane_threshold(21'd34134))  choose_odsel = 6'b110000; // /32
-			else if (byte_edges >= lane_threshold(21'd22756))  choose_odsel = 6'b101000; // /48
-			else if (byte_edges >= lane_threshold(21'd17067))  choose_odsel = 6'b100000; // /64
-			else if (byte_edges >= lane_threshold(21'd13654))  choose_odsel = 6'b011000; // /80
-			else if (byte_edges >= lane_threshold(21'd11378))  choose_odsel = 6'b010000; // /96
-			else if (byte_edges >= lane_threshold(21'd9753))   choose_odsel = 6'b001000; // /112
+			if      (byte_edges >= 21'd546134) choose_odsel = 6'b111111; // /2
+			else if (byte_edges >= 21'd273067) choose_odsel = 6'b111110; // /4
+			else if (byte_edges >= 21'd136534) choose_odsel = 6'b111100; // /8
+			else if (byte_edges >= 21'd68267)  choose_odsel = 6'b111000; // /16
+			else if (byte_edges >= 21'd34134)  choose_odsel = 6'b110000; // /32
+			else if (byte_edges >= 21'd22756)  choose_odsel = 6'b101000; // /48
+			else if (byte_edges >= 21'd17067)  choose_odsel = 6'b100000; // /64
+			else if (byte_edges >= 21'd13654)  choose_odsel = 6'b011000; // /80
+			else if (byte_edges >= 21'd11378)  choose_odsel = 6'b010000; // /96
+			else if (byte_edges >= 21'd9753)   choose_odsel = 6'b001000; // /112
 			else                                choose_odsel = 6'b000000; // /128
 		end
 	endfunction
@@ -103,9 +89,7 @@ module mipi_pll_odiv_ctrl #(
 			gray_sync         <= 0;
 			measure_timer     <= 16'd0;
 			count_previous    <= 0;
-			odsel             <= (LANES == 1) ? 6'b110000 : // ODIV=32
-			                     (LANES == 4) ? 6'b111100 : // ODIV=8
-			                                    6'b111000;  // ODIV=16
+			odsel             <= 6'b111000;  // ODIV=16
 			configured        <= 1'b0;
 			reset_hold        <= 5'd0;
 			pll_reset         <= 1'b1;
@@ -113,9 +97,7 @@ module mipi_pll_odiv_ctrl #(
 			lock_sync         <= 1'b0;
 			lock_window_seen  <= 1'b0;
 			pll_ready         <= 1'b0;
-			candidate_odsel   <= (LANES == 1) ? 6'b110000 :
-			                     (LANES == 4) ? 6'b111100 :
-			                                    6'b111000;
+			candidate_odsel   <= 6'b111000;
 			candidate_stable_count <= 4'd0;
 		end else begin
 			gray_meta <= byte_count_gray;

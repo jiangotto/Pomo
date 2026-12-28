@@ -11,7 +11,6 @@
 `timescale 1ns / 1ps
 
 module mipi_b2p_custom #(
-	parameter integer LANES = 2,
 	parameter HSYNC_WIDTH  = 32,  // hsync pulse width, in pixel clocks
 	parameter VSYNC_LINES  = 8    // vsync duration, in hsync pulses (lines)
 ) (
@@ -24,8 +23,8 @@ module mipi_b2p_custom #(
 	input  wire        i_lp_av_en,     // o_lp_av_en & ecc_ok
 	input  wire [5:0]  i_dt,
 	input  wire [15:0] i_wc,           // word count (payload bytes)
-	input  wire [LANES*16-1:0] i_payload,    // 2 bytes/lane in 1:16 mode
-	input  wire [LANES*2-1:0]  i_payload_dv, // byte-valid in stream order
+	input  wire [31:0] i_payload,    // four bytes per word across two lanes
+	input  wire [3:0]  i_payload_dv, // byte-valid in stream order
 	input  wire        i_stream_reset, // async assertion from stable sys_clk
 
 	// === pixel clock domain outputs ===
@@ -151,12 +150,10 @@ module mipi_b2p_custom #(
 	end
 
 	// =========================================================================
-	// byte clock domain --- parameterized 1:16 RGB888 assembler
+	// byte clock domain --- fixed two-lane 1:16 RGB888 assembler
 	// =========================================================================
-	// The single 64-bit FIFO is shared by every lane configuration. One and
-	// two lanes pack short input beats before writing it. Four lanes instead
-	// pass each beat through and skip the first beat's unused bytes on readout.
-	wire [63:0] fifo_byte_word;
+	// Two lanes pack short input beats into a 32-bit FIFO word.
+	wire [31:0] fifo_byte_word;
 	wire        fifo_block_wr;
 	reg        payload_seen;
 	reg [15:0] received_bytes;
@@ -169,20 +166,19 @@ module mipi_b2p_custom #(
 		input [3:0] value;
 		begin
 			case (value)
-				4'd0, 4'd3, 4'd6, 4'd9: modulo3_small = 2'd0;
-				4'd1, 4'd4, 4'd7, 4'd10: modulo3_small = 2'd1;
+				4'd0, 4'd3, 4'd6: modulo3_small = 2'd0;
+				4'd1, 4'd4: modulo3_small = 2'd1;
 				default: modulo3_small = 2'd2;
 			endcase
 		end
 	endfunction
 
 	// A line descriptor crosses independently of the pixel data.  It prevents
-	// padding in the final 64-bit word from becoming visible pixels, so image
+	// padding in the final FIFO word from becoming visible pixels, so image
 	// width is not required to be a multiple of four.
 	reg [15:0] line_bytes_byte;
-	reg [3:0] first_count_byte;
 	reg        line_desc_wr;
-	reg [19:0] line_desc_data;
+	reg [15:0] line_desc_data;
 	reg [1:0]  prefill_blocks;
 	reg        line_desc_sent;
 
@@ -190,20 +186,15 @@ module mipi_b2p_custom #(
 	wire start_packet = frame_ready_byte && i_lp_av_en && (i_dt == 6'h3e);
 	wire packet_end = packet_active && payload_seen && !payload_valid;
 
-	// The protocol parser emits a contiguous LSB-first byte-valid mask. Decode
-	// its prefix length directly instead of building a general popcount adder;
-	// this is both the actual interface contract and substantially smaller for
-	// the eight-byte four-lane datapath.
-	wire [7:0] payload_dv_8 = {{(8-LANES*2){1'b0}}, i_payload_dv};
+	// The protocol parser emits a contiguous LSB-first four-bit byte-valid
+	// mask. Decode its prefix length directly instead of building a popcount.
 	reg [3:0] input_valid_count;
 	wire [3:0] received_mod3_sum =
 		{2'b00, received_bytes_mod3} + input_valid_count;
 	always @* begin
-		case (payload_dv_8)
-			8'h01:input_valid_count=1;8'h03:input_valid_count=2;
-			8'h07:input_valid_count=3;8'h0f:input_valid_count=4;
-			8'h1f:input_valid_count=5;8'h3f:input_valid_count=6;
-			8'h7f:input_valid_count=7;8'hff:input_valid_count=8;
+		case (i_payload_dv)
+			4'h1:input_valid_count=1;4'h3:input_valid_count=2;
+			4'h7:input_valid_count=3;4'hf:input_valid_count=4;
 			default:input_valid_count=0;
 		endcase
 	end
@@ -216,7 +207,6 @@ module mipi_b2p_custom #(
 			received_bytes <= 16'd0;
 			received_bytes_mod3 <= 2'd0;
 			line_bytes_byte <= 16'd0;
-			first_count_byte <= 4'd0;
 			line_desc_wr <= 1'b0;line_desc_data<=0;
 			prefill_blocks <= 2'd0;
 			line_desc_sent <= 1'b0;
@@ -229,7 +219,7 @@ module mipi_b2p_custom #(
 				// A split next header may arrive with its first payload byte,
 				// without an empty payload beat to finish the previous line.
 				if(packet_active)begin
-					if(!line_desc_sent)begin line_desc_wr<=1;line_desc_data<={first_count_byte,line_bytes_byte};end
+					if(!line_desc_sent)begin line_desc_wr<=1;line_desc_data<=line_bytes_byte;end
 					if(received_bytes!=line_bytes_byte || received_bytes_mod3!=0)packet_error_pulse<=1;
 				end
 				packet_active <= (i_wc != 16'd0);
@@ -237,18 +227,15 @@ module mipi_b2p_custom #(
 				received_bytes <= input_valid_count;
 				received_bytes_mod3 <= modulo3_small(input_valid_count);
 				line_bytes_byte <= i_wc;
-				first_count_byte <= payload_valid ? input_valid_count : 4'd0;
 				prefill_blocks <= 2'd0;
 				line_desc_sent <= 1'b0;
 			end else if (packet_active && payload_valid) begin
-				if (!payload_seen)
-					first_count_byte <= input_valid_count;
 				payload_seen <= 1'b1;
 				received_bytes <= received_bytes + input_valid_count;
 				received_bytes_mod3 <= modulo3_small(received_mod3_sum);
 			end else if (packet_end) begin
 				if (!line_desc_sent) begin
-					line_desc_wr<=1'b1;line_desc_data<={first_count_byte,line_bytes_byte};
+					line_desc_wr<=1'b1;line_desc_data<=line_bytes_byte;
 					line_desc_sent <= 1'b1;
 				end
 				packet_active <= 1'b0;
@@ -259,8 +246,8 @@ module mipi_b2p_custom #(
 			end
 
 			if (!start_packet && fifo_block_wr && !line_desc_sent) begin
-				if (prefill_blocks == (LANES==2 ? 2'd3 : 2'd1)) begin
-					line_desc_wr<=1'b1;line_desc_data<={first_count_byte,line_bytes_byte};
+				if (prefill_blocks == 2'd3) begin
+					line_desc_wr<=1'b1;line_desc_data<=line_bytes_byte;
 					line_desc_sent <= 1'b1;
 				end else begin
 					prefill_blocks <= prefill_blocks + 2'd1;
@@ -269,125 +256,52 @@ module mipi_b2p_custom #(
 		end
 	end
 
-	generate
-		if (LANES == 4) begin : g_pack_4lane
-			assign fifo_byte_word = i_payload;
-			assign fifo_block_wr = (start_packet || packet_active) && payload_valid;
-		end else if (LANES == 2) begin : g_pack_2lane
-			reg [31:0] word_r;
-			reg [31:0] buffer_r;
-			reg [2:0] byte_count_r;
-			reg wr_r;
-			reg [63:0] appended;
-			wire [3:0] appended_count = {1'b0,byte_count_r} + input_valid_count;
-			// Up to three residual bytes; a complete pending word is
-			// retained when a new line starts while the previous tail flushes.
-			always @* begin
-				appended={32'd0,buffer_r};
-				case(byte_count_r)
-					0:appended[31:0]=i_payload;
-					1:appended[39:8]=i_payload;
-					2:appended[47:16]=i_payload;
-					3:appended[55:24]=i_payload;
-					4:appended[63:32]=i_payload;
-				endcase
-			end
-			assign fifo_byte_word={32'd0,word_r};
-			assign fifo_block_wr=wr_r;
-			always @(posedge clk_byte or negedge stream_rst_n_byte) begin
-				if(!stream_rst_n_byte) begin word_r<=0;buffer_r<=0;byte_count_r<=0;wr_r<=0;end
-				else begin
-					wr_r<=0;
-					if(start_packet) begin
-						if(packet_active && byte_count_r!=0)begin word_r<=buffer_r;wr_r<=1;end
-						// The protocol parser leaves at most three payload bytes
-						// after the header; direct test inputs may supply four.
-						buffer_r<=i_payload;byte_count_r<=input_valid_count[2:0];
-						if(payload_valid && input_valid_count==4 && !(packet_active && byte_count_r!=0))begin
-							word_r<=i_payload;wr_r<=1;byte_count_r<=0;
-						end
-					end else if(packet_active && payload_valid)begin
-						if(appended_count>=4)begin
-							word_r<=appended[31:0];wr_r<=1;buffer_r<=appended[63:32];byte_count_r<=appended_count[2:0]-3'd4;
-						end else begin buffer_r<=appended[31:0];byte_count_r<=appended_count[2:0];end
-					end else if(packet_end)begin
-						if(byte_count_r!=0)begin word_r<=buffer_r;wr_r<=1;end
-						buffer_r<=0;byte_count_r<=0;
-					end else if(!packet_active)begin buffer_r<=0;byte_count_r<=0;end
+	reg [31:0] word_r;
+	reg [31:0] buffer_r;
+	reg [2:0] byte_count_r;
+	reg wr_r;
+	reg [63:0] appended;
+	wire [3:0] appended_count = {1'b0,byte_count_r} + input_valid_count;
+	// Up to three residual bytes; a complete pending word is retained when a
+	// new line starts while the previous tail flushes.
+	always @* begin
+		appended={32'd0,buffer_r};
+		case(byte_count_r)
+			0:appended[31:0]=i_payload;
+			1:appended[39:8]=i_payload;
+			2:appended[47:16]=i_payload;
+			3:appended[55:24]=i_payload;
+			4:appended[63:32]=i_payload;
+		endcase
+	end
+	assign fifo_byte_word=word_r;
+	assign fifo_block_wr=wr_r;
+	always @(posedge clk_byte or negedge stream_rst_n_byte) begin
+		if(!stream_rst_n_byte) begin word_r<=0;buffer_r<=0;byte_count_r<=0;wr_r<=0;end
+		else begin
+			wr_r<=0;
+			if(start_packet) begin
+				if(packet_active && byte_count_r!=0)begin word_r<=buffer_r;wr_r<=1;end
+				// The protocol parser leaves at most three payload bytes after
+				// the header; direct test inputs may supply four.
+				buffer_r<=i_payload;byte_count_r<=input_valid_count[2:0];
+				if(payload_valid && input_valid_count==4 && !(packet_active && byte_count_r!=0))begin
+					word_r<=i_payload;wr_r<=1;byte_count_r<=0;
 				end
-			end
-		end else begin : g_pack_1lane
-			reg [63:0] word_r;
-			reg [63:0] buffer_r;
-			reg [3:0]  byte_count_r;
-			reg         wr_r;
-			reg [79:0] appended_r;
-			reg [4:0]  appended_count_r;
-
-			// One lane can begin at either byte phase after the packet header.
-			// Enumerating the eight legal accumulator positions is smaller and
-			// shallower than a run-time barrel shifter.
-			always @* begin
-				appended_r = {16'd0, buffer_r};
-				case (byte_count_r)
-					4'd0: appended_r[15:0]  = i_payload;
-					4'd1: appended_r[23:8]  = i_payload;
-					4'd2: appended_r[31:16] = i_payload;
-					4'd3: appended_r[39:24] = i_payload;
-					4'd4: appended_r[47:32] = i_payload;
-					4'd5: appended_r[55:40] = i_payload;
-					4'd6: appended_r[63:48] = i_payload;
-					default: appended_r[71:56] = i_payload;
-				endcase
-				appended_count_r = {1'b0, byte_count_r} +
-					{1'b0, input_valid_count};
-			end
-
-			assign fifo_byte_word = word_r;
-			assign fifo_block_wr = wr_r;
-
-			always @(posedge clk_byte or negedge stream_rst_n_byte) begin
-				if (!stream_rst_n_byte) begin
-					word_r <= 64'd0;
-					buffer_r <= 64'd0;
-					byte_count_r <= 4'd0;
-					wr_r <= 1'b0;
-				end else begin
-					wr_r <= 1'b0;
-					if (start_packet) begin
-						if(packet_active && byte_count_r!=0)begin word_r<=buffer_r;wr_r<=1;end
-						buffer_r <= {48'd0, i_payload};
-						byte_count_r <= payload_valid ? input_valid_count : 4'd0;
-					end else if (packet_active && payload_valid) begin
-						if (appended_count_r >= 5'd8) begin
-							word_r <= appended_r[63:0];
-							wr_r <= 1'b1;
-							buffer_r <= {48'd0, appended_r[79:64]};
-							byte_count_r <= appended_count_r[3:0] - 4'd8;
-						end else begin
-							buffer_r <= appended_r[63:0];
-							byte_count_r <= appended_count_r[3:0];
-						end
-					end else if (packet_end) begin
-						if (byte_count_r != 4'd0) begin
-							word_r <= buffer_r;
-							wr_r <= 1'b1;
-						end
-						buffer_r <= 64'd0;
-						byte_count_r <= 4'd0;
-					end else if (!packet_active) begin
-						buffer_r <= 64'd0;
-						byte_count_r <= 4'd0;
-					end
-				end
-			end
+			end else if(packet_active && payload_valid)begin
+				if(appended_count>=4)begin
+					word_r<=appended[31:0];wr_r<=1;buffer_r<=appended[63:32];byte_count_r<=appended_count[2:0]-3'd4;
+				end else begin buffer_r<=appended[31:0];byte_count_r<=appended_count[2:0];end
+			end else if(packet_end)begin
+				if(byte_count_r!=0)begin word_r<=buffer_r;wr_r<=1;end
+				buffer_r<=0;byte_count_r<=0;
+			end else if(!packet_active)begin buffer_r<=0;byte_count_r<=0;end
 		end
-	endgenerate
+	end
 
 	// =========================================================================
-	// Asynchronous FIFO (64-bit write, 32-bit read)
+	// Asynchronous FIFO (32-bit write, 32-bit read)
 	// =========================================================================
-	// Gowin returns the two 32-bit slices from least to most significant.
 
 	wire        fifo_empty;
 	wire        fifo_full;
@@ -395,28 +309,19 @@ module mipi_b2p_custom #(
 
 	// Preserve each line descriptor until its corresponding line is consumed.
 	// The original toggle and single pending slot could overwrite short lines.
-	wire [19:0] desc_data;
+	wire [15:0] desc_data;
 	wire desc_full,desc_empty,desc_pop;
-	// A two-lane line never uses the four-lane first-word byte count.  Keep
-	// the narrow descriptor at 16 bits so it fits the otherwise idle BSRAM.
-	localparam integer LINE_DESC_BITS = LANES < 4 ? 16 : 20;
-	generate if (LANES < 4) begin : g_narrow_line_descriptor
-		assign desc_data[19:16] = 4'd0;
-	end endgenerate
 	// Two lanes can deliver short packets faster than one descriptor round trip
 	// while the preceding longer line is draining; include that CDC backlog.
-	mipi_b2p_line_queue #(.ADDR_BITS(LANES==1 ? 2 : 3),
-		.DATA_WIDTH(LINE_DESC_BITS), .USE_BSRAM(LANES < 4)) u_lines(
+	mipi_b2p_line_queue #(.ADDR_BITS(3), .DATA_WIDTH(16), .USE_BSRAM(1)) u_lines(
 	 .wr_clk(clk_byte),.rd_clk(clk_pixel),.wr_rst_n(stream_rst_n_byte),.rd_rst_n(stream_rst_n_pixel),
-	 .wr_en(line_desc_wr&&!desc_full),.wr_data(line_desc_data[LINE_DESC_BITS-1:0]),.full(desc_full),
-	 .rd_en(desc_pop),.rd_data(desc_data[LINE_DESC_BITS-1:0]),.empty(desc_empty));
+	 .wr_en(line_desc_wr&&!desc_full),.wr_data(line_desc_data),.full(desc_full),
+	 .rd_en(desc_pop),.rd_data(desc_data),.empty(desc_empty));
 	reg [15:0] bytes_remaining;
 	reg [14:0] fifo_words_remaining;
 	reg        fifo_words_active;
 	reg        line_start_pending;
-	reg [19:0] next_line_desc;
-	reg [3:0] first_count_pixel;
-	reg [1:0] first_word_state;
+	reg [15:0] next_line_desc;
 	reg        fifo_q_valid;
 	reg [1:0]  pixel_phase;
 	reg [23:0] carry_bytes;
@@ -425,19 +330,9 @@ module mipi_b2p_custom #(
 
 	function [14:0] fifo_words_for_line;
 		input [15:0] byte_total;
-		input [3:0] first_count;
 		reg [16:0] word_total;
 		begin
-			// Four lanes store the initial short beat as one padded 64-bit
-			// FIFO entry. Include that one-time gap when counting read words.
-			if (LANES == 4)
-				word_total = (({1'b0, byte_total} +
-					(first_count == 4'd0 ? 17'd0 : 17'd8 - first_count) +
-					17'd7) >> 3) << 1;
-			else if (LANES == 2)
-				word_total = ({1'b0,byte_total} + 17'd3) >> 2;
-			else
-				word_total = (({1'b0, byte_total} + 17'd7) >> 3) << 1;
+			word_total = ({1'b0,byte_total} + 17'd3) >> 2;
 			fifo_words_for_line = word_total[14:0];
 		end
 	endfunction
@@ -467,8 +362,6 @@ module mipi_b2p_custom #(
 	assign recovery_vss = i_sp_en && (i_sp_dt == 6'h01);
 	wire fifo_rd_en = fifo_rd_ready && !fifo_empty &&
 		fifo_words_active && !(fifo_q_valid && (pixel_phase == 2'd2));
-	wire [15:0] next_line_bytes = next_line_desc[15:0];
-	wire [3:0] next_first_count = next_line_desc[19:16];
 	wire line_idle = (bytes_remaining == 16'd0) &&
 		!fifo_words_active;
 	wire hsync_blocks_line_start;
@@ -488,8 +381,6 @@ module mipi_b2p_custom #(
 			fifo_words_remaining <= 15'd0;
 			fifo_words_active <= 1'b0;
 			line_start_pending <= 1'b0;
-			first_count_pixel <= 4'd0;
-			first_word_state <= 2'd0;
 			fifo_q_valid <= 1'b0;
 			pixel_phase <= 2'd0;
 			carry_bytes <= 24'd0;
@@ -510,49 +401,6 @@ module mipi_b2p_custom #(
 				carry_bytes <= 24'd0;
 				bytes_remaining <= bytes_remaining - 16'd3;
 			end else if (fifo_q_valid) begin
-				if (LANES == 4 && first_word_state != 2'd2)
-					first_word_state <= first_word_state + 2'd1;
-				// Only the first FIFO entry may have a gap. Consume its two
-				// 32-bit halves using the recorded byte count, then let the
-				// ordinary RGB888 assembler handle the rest of the line.
-				if (LANES == 4 && first_word_state == 2'd0 && first_count_pixel < 4'd6) begin
-					case (first_count_pixel)
-						4'd1: begin carry_bytes <= {16'd0, fifo_q[7:0]}; pixel_phase <= 2'd1; end
-						4'd2: begin carry_bytes <= {8'd0, fifo_q[15:0]}; pixel_phase <= 2'd2; end
-						4'd3: begin
-							pixel_out_r <= fifo_q[23:0];
-						end
-						4'd4, 4'd5: begin
-							pixel_out_r <= fifo_q[23:0];
-							carry_bytes <= {16'd0, fifo_q[31:24]};
-							pixel_phase <= 2'd1;
-						end
-						default: begin end
-					endcase
-				end else if (LANES == 4 && first_word_state == 2'd1 &&
-				             first_count_pixel < 4'd8) begin
-					case (first_count_pixel)
-						4'd5: begin
-							carry_bytes <= {8'd0, fifo_q[7:0], carry_bytes[7:0]};
-							pixel_phase <= 2'd2;
-							pixel_de_r <= 1'b1;
-							bytes_remaining <= bytes_remaining - 16'd3;
-						end
-						4'd3, 4'd4: begin
-							pixel_de_r <= 1'b1;
-							bytes_remaining <= bytes_remaining - 16'd3;
-						end
-						4'd6, 4'd7: begin
-							pixel_out_r <= {fifo_q[15:0], carry_bytes[7:0]};
-							pixel_de_r <= 1'b1;
-							bytes_remaining <= bytes_remaining - 16'd3;
-							carry_bytes <= first_count_pixel == 4'd7 ?
-								{16'd0, fifo_q[23:16]} : 24'd0;
-							pixel_phase <= first_count_pixel == 4'd7 ? 2'd1 : 2'd0;
-						end
-						default: begin end // the second word is padding
-					endcase
-				end else begin
 				pixel_de_r <= 1'b1;
 				bytes_remaining <= bytes_remaining - 16'd3;
 				case (pixel_phase)
@@ -572,7 +420,6 @@ module mipi_b2p_custom #(
 						pixel_phase <= 2'd3;
 					end
 				endcase
-				end
 			end
 			if (fifo_rd_en) begin
 				fifo_words_remaining <= fifo_words_remaining - 15'd1;
@@ -582,38 +429,23 @@ module mipi_b2p_custom #(
 
 			line_start_pending <= desc_pop || (line_start_pending && hsync_blocks_line_start);
 			if (line_start_pending && !hsync_blocks_line_start) begin
-				bytes_remaining<=next_line_bytes;
-				fifo_words_remaining<=fifo_words_for_line(next_line_bytes,next_first_count);
-				fifo_words_active<=(next_line_bytes!=0);
-				first_count_pixel<=next_first_count;first_word_state<=0;
+				bytes_remaining<=next_line_desc;
+				fifo_words_remaining<=fifo_words_for_line(next_line_desc);
+				fifo_words_active<=(next_line_desc!=0);
 				pixel_phase<=0;carry_bytes<=0;
 			end
 		end
 	end
 
-	generate if (LANES == 2) begin : g_fifo_32
-		// One 2048-byte BSRAM matches the two-lane 32-bit packed stream and
-		// leaves the other FIFO block available for the descriptor queue.
-		mipi_b2p_line_queue #(.ADDR_BITS(9), .DATA_WIDTH(32),
-		 .USE_BSRAM(1), .SYNC_READ(1)) u_fifo (
-		 .wr_clk(clk_byte), .rd_clk(clk_pixel),
-		 .wr_rst_n(stream_rst_n_byte), .rd_rst_n(stream_rst_n_pixel),
-		 .wr_en(fifo_wr_ready && fifo_block_wr && !fifo_full),
-		 .wr_data(fifo_byte_word[31:0]), .full(fifo_full),
-		 .rd_en(fifo_rd_en), .rd_data(fifo_q), .empty(fifo_empty));
-	end else begin : g_fifo_64
-		FIFO_HS_MIPI_Top u_fifo(
-			.Data   (fifo_byte_word), //input [63:0] Data
-			.Reset  (!stream_rst_n_byte), //input Reset
-			.WrClk  (clk_byte), //input WrClk
-			.RdClk  (clk_pixel), //input RdClk
-			.WrEn   (fifo_wr_ready && fifo_block_wr && !fifo_full), //input WrEn
-			.RdEn   (fifo_rd_en), //input RdEn
-			.Q      (fifo_q), //output [31:0] Q
-			.Empty  (fifo_empty), //output Empty
-			.Full   (fifo_full) //output Full
-		);
-	end endgenerate
+	// One 2048-byte BSRAM matches the two-lane 32-bit packed stream and leaves
+	// the other FIFO block available for the descriptor queue.
+	mipi_b2p_line_queue #(.ADDR_BITS(9), .DATA_WIDTH(32),
+	 .USE_BSRAM(1), .SYNC_READ(1)) u_fifo (
+	 .wr_clk(clk_byte), .rd_clk(clk_pixel),
+	 .wr_rst_n(stream_rst_n_byte), .rd_rst_n(stream_rst_n_pixel),
+	 .wr_en(fifo_wr_ready && fifo_block_wr && !fifo_full),
+	 .wr_data(fifo_byte_word[31:0]), .full(fifo_full),
+	 .rd_en(fifo_rd_en), .rd_data(fifo_q), .empty(fifo_empty));
 
 	reg frame_fault_byte;
 	always @(posedge clk_byte or negedge stream_rst_n_byte) begin
@@ -707,16 +539,11 @@ module mipi_b2p_custom #(
 	assign o_de = pixel_de_r;
 	assign o_stream_fault = frame_fault_sync[1] || recovery_fault_pixel[1];
 
-	initial begin
-		if ((LANES != 1) && (LANES != 2) && (LANES != 4))
-			$error("mipi_b2p_custom LANES must be 1, 2, or 4");
-	end
-
 endmodule
 
 // Queue metadata until its corresponding pixel line is consumed. Registered
 // Gray pointers cross clocks; payload entries remain stable until popped.
-module mipi_b2p_line_queue #(parameter ADDR_BITS=2, DATA_WIDTH=20,
+module mipi_b2p_line_queue #(parameter ADDR_BITS=3, DATA_WIDTH=16,
  USE_BSRAM=0, SYNC_READ=0)(
  input wr_clk,rd_clk,wr_rst_n,rd_rst_n,wr_en,rd_en,
  input[DATA_WIDTH-1:0] wr_data,output[DATA_WIDTH-1:0] rd_data,output full,empty);

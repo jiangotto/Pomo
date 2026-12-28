@@ -1,17 +1,16 @@
 `timescale 1ns/1ps
 module test_hs_crc;
- parameter N=2;
  parameter CRC_CHECK=1;
  reg clk=0, rst=0, ready=0;
- reg [N*16-1:0] data=0;
+ reg [31:0] data=0;
  reg [5:0] refdt=6'h3e;
  wire os,ol,oa,ok,os2,ol2,oa2,ok2;
  wire [7:0] oe,oe2;
  wire [15:0] ow,ow2;
  wire [1:0] ov,ov2;
  wire [5:0] od,od2;
- wire [N*16-1:0] op,cp;
- wire [N*2-1:0] om,cm;
+ wire [31:0] op,cp;
+ wire [3:0] om,cm;
  wire cs,cl,ca,ck,done,crcok;
  wire [7:0] ce;
  wire [15:0] cw,sw;
@@ -19,19 +18,19 @@ module test_hs_crc;
  wire [5:0] cd,sd;
  wire rs,rl,ra,rk,rdone,rcrc;
  wire [7:0] recc; wire [15:0] rw,rsw; wire [1:0] rv; wire [5:0] rd,rsd;
- wire [N*16-1:0] rp; wire [N*2-1:0] rm;
- parser_reference #(.LANES(N),.CHECK_CRC(CRC_CHECK)) r(
+ wire [31:0] rp; wire [3:0] rm;
+ parser_reference #(.CHECK_CRC(CRC_CHECK)) r(
  .reset_n(rst),.clk_word(clk),.ready(ready),.ref_dt(refdt),.data_in(data),
  .sp_en(rs),.lp_en(rl),.lp_av_en(ra),.ecc_ok(rk),.ecc(recc),.wc(rw),.vc(rv),.dt(rd),
  .sp_wc(rsw),.sp_dt(rsd),.payload(rp),.payload_dv(rm),.long_packet_done(rdone),.payload_crc_ok(rcrc));
- mipi_dsi_rx_custom #(.LANES(N),.CHECK_CRC(CRC_CHECK)) c(.reset_n(rst),.clk_word(clk),.ready(ready),.ref_dt(refdt),.data_in(data),.sp_en(cs),.lp_av_en(ca),.ecc_ok(ck),.ecc(ce),.wc(cw),.vc(cv),.dt(cd),.sp_wc(sw),.sp_dt(sd),.payload(cp),.payload_dv(cm),.long_packet_done(done),.payload_crc_ok(crcok));
+ mipi_dsi_rx_custom #(.CHECK_CRC(CRC_CHECK)) c(.reset_n(rst),.clk_word(clk),.ready(ready),.ref_dt(refdt),.data_in(data),.sp_en(cs),.lp_av_en(ca),.ecc_ok(ck),.ecc(ce),.wc(cw),.vc(cv),.dt(cd),.sp_wc(sw),.sp_dt(sd),.payload(cp),.payload_dv(cm),.long_packet_done(done),.payload_crc_ok(crcok));
  always #5 clk=~clk;
  integer caseid=-1,cycle=0,k;
  always @(posedge clk) begin
  cycle=cycle+1; #1;
  if(rst && ready)begin
  if({cs,ca,ck,ce,cw,cv,cd,sw,sd,cp,cm,done,crcok} !== {rs,ra,rk,recc,rw,rv,rd,rsw,rsd,rp,rm,rdone,rcrc})
- $fatal(1,"CRC sharing mismatch N=%0d case=%0d cycle=%0d",N,caseid,cycle);
+ $fatal(1,"CRC sharing mismatch case=%0d cycle=%0d",caseid,cycle);
  end
  end
  reg [7:0] stream[0:131071];
@@ -51,13 +50,13 @@ module test_hs_crc;
  reg [15:0] c; reg [7:0] b; integer p;
  begin header(dt,count,vc,bad);c=16'hffff;for(p=0;p<count;p=p+1) begin b=(p*37+count+11)&255;put(b);c=crcbyte(c,b);end put(c[7:0]);put(c[15:8]);end endtask
  task startcase(input integer id,input integer shift);
- begin @(negedge clk);ready=0;rst=0;data=0;caseid=-1;repeat(8) @(negedge clk);rst=1;repeat(8) @(negedge clk);len=0;caseid=id;for(j=0;j<shift;j=j+1) put(0);for(j=0;j<N;j=j+1) put(8'hb8);end endtask
+ begin @(negedge clk);ready=0;rst=0;data=0;caseid=-1;repeat(8) @(negedge clk);rst=1;repeat(8) @(negedge clk);len=0;caseid=id;for(j=0;j<shift;j=j+1) put(0);put(8'hb8);put(8'hb8);end endtask
  task send;
  begin
- while(len%(2*N)!=0) put(0);
+ while(len%4!=0) put(0);
  ready=1;
- for(i=0;i<len;i=i+2*N) begin
- @(negedge clk);for(j=0;j<N;j=j+1) data[j*16+:16]={stream[i+N+j],stream[i+j]};
+ for(i=0;i<len;i=i+4) begin
+ @(negedge clk);data[15:0]={stream[i+2],stream[i]};data[31:16]={stream[i+3],stream[i+1]};
  end
  @(negedge clk);data=0;repeat(18) @(negedge clk);
  $display("END %0d",caseid);
@@ -84,7 +83,7 @@ module test_hs_crc;
  endcase
  lp(l,6'h29,0,0);header(6'h23,16'h0b50,0,0);send();
  end
- $display("HS_CRC_EQ_PASS N=%0d CRC_CHECK=%0d",N,CRC_CHECK);$finish;
+ $display("HS_CRC_EQ_PASS lanes=2 CRC_CHECK=%0d",CRC_CHECK);$finish;
  end
 
 endmodule

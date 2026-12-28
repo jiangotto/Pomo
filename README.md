@@ -154,17 +154,17 @@ The two generated MIPI IPs must use matching settings:
 - **MIPI RX Advance:** two data lanes, 1:16 D-PHY mode, byte alignment enabled, lane alignment enabled.
 - **MIPI DSI/CSI-2 Receiver:** DSI interface, two RX lanes, 1:16 D-PHY mode, I/O insertion disabled.
 
-At high lane rates, a syntactically correct design may still show split frames, snow, or corrupted pixels when the sampling eye is too narrow. Use the shortest practical FPC, keep both lanes well matched, and tune `HS Data0/1 IO Delay Value` using repeatable test images. The current value of 46 is a result for the tested Pomo/RK3506 connection, not a panel parameter. This GW1NSR-4C configuration does not perform automatic IODELAY training, so a different host, PCB, or cable may require a new value.
+At high lane rates, a syntactically correct design may still show split frames, snow, or corrupted pixels when the sampling eye is too narrow. Use the shortest practical FPC and keep both lanes well matched. Automatic CRC-validated IODELAY training scans both lanes at boot and uses `HS Data0/1 IO Delay Value` (46 for the tested Pomo/RK3506 connection) as the fallback; a different host, PCB, or cable may still require retuning those fallback values.
 
-For RGB888 in 1:16 D-PHY mode, with `L` active data lanes:
+For RGB888 in the fixed two-lane 1:16 D-PHY mode:
 
 ```text
 pixel clock     = H_TOTAL × V_TOTAL × refresh rate
-1:16 word clock = pixel clock × 3 / (2 × L)
-D-PHY clock     = pixel clock × 12 / L
+1:16 word clock = pixel clock × 3 / 4
+D-PHY clock     = pixel clock × 6
 ```
 
-Set `MIPI_RX_LANES` in `defines.vh` and enable the matching `Pomo_1lane.sdc` or `Pomo_2lane.sdc` in `Firmware/V2/Pomo.gprj`. The checked-in project defaults to two lanes. When changing resolution or maximum refresh rate, update that lane's clock constraints along with the video timing. Do not hide failures by removing the HS, word, pixel, or HyperRAM constraints. The 4-lane implementation and its disabled SDC are retained for development, but 4-lane is not a supported build: hardware validation has failed and the current implementation nearly exhausts FPGA resources.
+The receiver is fixed to two lanes; use the enabled `Pomo_2lane.sdc` in `Firmware/V2/Pomo.gprj`. When changing resolution or maximum refresh rate, update its clock constraints along with the video timing. Do not hide failures by removing the HS, word, pixel, or HyperRAM constraints.
 
 ### Runtime display and power control
 

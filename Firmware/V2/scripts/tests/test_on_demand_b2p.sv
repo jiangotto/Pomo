@@ -15,7 +15,7 @@ module test_on_demand_b2p;
     wire vsync,hsync,de,fault;
     wire [23:0] pixel;
 
-    mipi_b2p_custom #(.LANES(2),.HSYNC_WIDTH(4),.VSYNC_LINES(2)) dut(
+    mipi_b2p_custom #(.HSYNC_WIDTH(4),.VSYNC_LINES(2)) dut(
         .clk_byte(clk_byte),.rst_n_byte(rst),
         .i_sp_en(sp_en),.i_sp_dt(sp_dt),.i_lp_av_en(lp_av),.i_dt(dt),
         .i_wc(wc),.i_payload(payload),.i_payload_dv(payload_dv),
