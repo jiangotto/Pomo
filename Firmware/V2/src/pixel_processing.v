@@ -36,7 +36,8 @@ module pixel_processing (
 	output reg  [15:0] proc_bo,               // Pixel state writeback to framebuffer
 	output reg  [1:0]  proc_output,           // EPD drive output
 	output reg         autolut_activity,
-	output reg         autolut_pending
+	output reg         autolut_pending,
+	output reg         pixel_busy
 );
 
 	// Pixel state: 16bits
@@ -165,9 +166,14 @@ module pixel_processing (
 		proc_bo     = proc_bi;
 		autolut_activity = 1'b0;
 		autolut_pending = 1'b0;
+		// Conservative default: an unknown mode or state must not be reported as
+		// settled. Supported modes override this with their exact work predicate.
+		pixel_busy = 1'b1;
 
 		case (active_mode)
 		`MODE_PURE_LUT: begin
+			pixel_busy = (pixel_stage != STAGE_DONE) ||
+			             (pixel_prev != proc_vin);
 			// The shared phase counter gives the whole screen one start
 			// and end boundary. Keep both endpoints for all LUT phases.
 			if (pixel_stage == STAGE_GREY)
@@ -183,6 +189,9 @@ module pixel_processing (
 		end
 		MODE_AUTO_LUT_NO_DITHER,
 		MODE_AUTO_LUT_BLUE_NOISE: begin
+			pixel_busy = (pixel_stage != STAGE_DONE) ||
+			             autolut_pending_state ||
+			             (pixel_prev != proc_vin);
 			case (pixel_stage)
 			STAGE_MONO: begin
 				if (proc_vinnd[3] != pixel_prev[0] &&
@@ -237,6 +246,9 @@ module pixel_processing (
 		end
 		MODE_FAST_MONO_NO_DITHER,
 		MODE_FAST_MONO_BLUE_NOISE: begin
+			// Fast mono keeps STAGE_MONO with a zero counter once settled.
+			pixel_busy = (pixel_framecnt != 0) ||
+			             (proc_vin[3] != pixel_prev[0]);
 			if (pixel_framecnt != 0) begin
 				if ((proc_vin[3] != pixel_prev[0]) && (pixel_mindrv == 2'd0)) begin
 					proc_output = drive_towards_input;
@@ -263,6 +275,9 @@ module pixel_processing (
 			end
 		end
 		MODE_FAST_GREY: begin
+			pixel_busy = (pixel_stage != STAGE_DONE) ||
+			             (pixel_framecnt != 0) ||
+			             (proc_vin[3:2] != pixel_prev[1:0]);
 			if (pixel_stage == STAGE_MONO) begin
 				proc_output = drive_towards_input;
 				if ((proc_vin[3] != pixel_prev[1]) && (pixel_mindrv == 2'd0)) begin
@@ -342,6 +357,7 @@ module pixel_processing (
 
 		// CLEAR override - all modes -> white drive + init to selected mode
 		if (sys_mode == `SYS_CLEAR) begin
+			pixel_busy = 1'b1;
 			// Keep the startup waveform DC-balanced. The previous inclusive
 			// boundaries produced 15 black frames but only 14 white frames.
 			if (clear_frame_cnt < 10'd14)

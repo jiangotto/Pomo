@@ -8,7 +8,11 @@
 `timescale 1ns / 1ps
 
 module mipi_dsi_rx_custom #(
-	parameter integer CHECK_CRC = 1
+	parameter integer CHECK_CRC = 1,
+    // Zero retains the original variable-length long-packet checker.
+    // For video, the caller supplies the incoming RGB888 line size.
+    parameter integer RGB_LINE_BYTES = 0,
+    parameter integer EVEN_HEADERS = 0
 ) (
 	input  wire                    reset_n,
 	input  wire                    clk_word,
@@ -42,6 +46,7 @@ module mipi_dsi_rx_custom #(
 	reg [15:0] crc_reg;
 	reg [16:0] crc_bytes_remaining;
 	reg        crc_header_ok;
+	reg        crc_check_pending;
 
 	function [15:0] crc16_byte;
 		input [15:0] crc_in;
@@ -167,28 +172,54 @@ module mipi_dsi_rx_custom #(
                 (payload_remaining <= BYTES-2 ? {1'b0,payload_remaining[2:0]}+4'd2 : BYTES);
             wire crc_at_header = state == ST_HEADER;
 			reg packet_is_ref;
-            wire [15:0] shared_crc = crc16_bytes(crc_at_header ? 16'hffff : crc_reg,
-                crc_at_header ? header_tail : ordered_word,
-                crc_at_header ? header_crc_count : word_crc_count);
-
-			always @(posedge clk_word or negedge reset_n) begin
+            // Aligned links can use the smaller zero-residue checker.
+            // Other packet layouts share the original byte-counted CRC path.
+            localparam COMPACT = EVEN_HEADERS && RGB_LINE_BYTES > 0;
+            wire [15:0] rgb_seed = crc16_byte(crc16_byte(16'hffff,
+                ordered_word[23:16]), ordered_word[31:24]);
+            // A zero CRC residue stays zero when padded after the trailer.
+            // Even line sizes end on a two- or four-byte boundary. Odd
+            // sizes may leave one or three bytes in the last word.
+            wire [31:0] rgb_word;
+            if ((RGB_LINE_BYTES % 2) == 0) begin : g_even_line
+                assign rgb_word = {ordered_word[31:16] & {16{state!=ST_CRC}}, ordered_word[15:0]};
+            end else begin : g_odd_line
+                assign rgb_word = (state == ST_CRC) ? {24'd0, ordered_word[7:0]} :
+                    {ordered_word[31:24] & {8{!crc_finishing}}, ordered_word[23:0]};
+            end
+            wire [15:0] shared_crc = COMPACT ? crc16_bytes(crc_reg, rgb_word, 4) :
+                crc16_bytes(crc_at_header ? 16'hffff : crc_reg,
+                    crc_at_header ? header_tail : ordered_word,
+                    crc_at_header ? header_crc_count : word_crc_count);
+            always @(posedge clk_word or negedge reset_n) begin
 				if(!reset_n || !ready)begin
 					state<=ST_SYNC;header_count<=0;header_prefix<=0;payload_remaining<=0;
 					sp_en<=0;lp_av_en<=0;ecc_ok<=0;ecc<=0;wc<=0;vc<=0;dt<=0;sp_wc<=0;sp_dt<=0;
 					payload<=0;payload_dv<=0;packet_is_ref<=0;
 					crc_reg<=16'hffff;crc_tail_remaining<=0;crc_header_ok<=0;
+					crc_check_pending<=0;
 					long_packet_done<=0;payload_crc_ok<=0;
 				end else begin
 					sp_en<=0;lp_av_en<=0;ecc_ok<=0;payload<=0;payload_dv<=0;
 					long_packet_done<=0;payload_crc_ok<=0;
+					// Compare the registered terminal CRC on the following word.
+					// The trainer sees the same result one word clock later, while
+					// the CRC network no longer feeds the same-cycle status path.
+					if(crc_check_pending)begin
+						long_packet_done<=packet_is_ref;
+						payload_crc_ok<=crc_header_ok&&((CHECK_CRC==0)||(crc_reg==0));
+						crc_check_pending<=0;
+					end
                     if(state==ST_PAYLOAD || state==ST_CRC)begin
                         crc_take=word_crc_count;
                         crc_next=(CHECK_CRC!=0)?shared_crc:crc_reg;
                         crc_reg<=crc_next;
                         if(crc_finishing)begin
                             crc_tail_remaining<=0;
-                            long_packet_done<=1;
-                            payload_crc_ok<=crc_header_ok&&((CHECK_CRC==0)||(crc_next==0));
+							if (RGB_LINE_BYTES == 0) begin
+                                long_packet_done <= 1;
+                                payload_crc_ok <= crc_header_ok && ((CHECK_CRC == 0) || (crc_next == 0));
+                            end else crc_check_pending<=1;
                         end
                     end
 					case(state)
@@ -208,11 +239,14 @@ module mipi_dsi_rx_custom #(
 							if(completed_header==32'h010f0f08)begin sp_en<=1;state<=ST_HOLD;header_count<=0;header_prefix<=0;end
 							else if(is_long_packet(completed_header[5:0]))begin
 								lp_av_en<=(completed_header[5:0]==ref_dt);
-								packet_is_ref<=(completed_header[5:0]==ref_dt);crc_header_ok<=header_good;
+								packet_is_ref<=(completed_header[5:0]==ref_dt);crc_header_ok<=header_good &&
+                                    (RGB_LINE_BYTES==0 || completed_header[23:8]==RGB_LINE_BYTES) &&
+                                    (!COMPACT || !header_count[0]);
 								take=(completed_header[23:8]<available)?completed_header[11:8]:available;
 								if(completed_header[5:0]==ref_dt)begin payload<=after_header;payload_dv<=valid_mask(take);end
 								crc_take=({1'b0,completed_header[23:8]}+17'd2<available)?completed_header[11:8]+2:available;
-								crc_next=(CHECK_CRC!=0)?shared_crc:16'hffff;
+								crc_next=COMPACT ? (header_count[1] ? rgb_seed : 16'hffff) :
+                                    ((CHECK_CRC!=0) ? shared_crc : 16'hffff);
 								crc_reg<=crc_next;
 								crc_tail_remaining<=completed_header[9:8]+2-crc_take;
 								payload_remaining<=completed_header[23:8]-take;
@@ -220,7 +254,10 @@ module mipi_dsi_rx_custom #(
 								else if({1'b0,completed_header[23:8]}+17'd2>available)state<=ST_CRC;
 								else begin
 									header_prefix<=after_header>>(crc_take*8);header_count<=available-crc_take;state<=ST_HEADER;
-									long_packet_done<=1;payload_crc_ok<=header_good&&((CHECK_CRC==0)||(crc_next==0));
+                                    if (RGB_LINE_BYTES == 0) begin
+                                        long_packet_done <= 1;
+                                        payload_crc_ok <= header_good && ((CHECK_CRC == 0) || (crc_next == 0));
+                                    end else crc_check_pending<=1;
 								end
 							end else begin sp_en<=1;header_prefix<=after_header;header_count<=available;state<=ST_HEADER;end
 						end

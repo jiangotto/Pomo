@@ -125,6 +125,8 @@ module top (
 	wire [3:0]  mipi_mode_cmd_value;
 	wire        mipi_reinit_cmd_valid;
 	wire [3:0]  active_mode;
+	wire [11:0]  pomo_status_word;
+	wire        pomo_status_toggle;
 	(* syn_keep = 1 *) wire        mipi_stream_fault;
 
 	// Keep the D-PHY instance in both builds: Gowin's MIPI pin constraints are
@@ -133,6 +135,8 @@ module top (
 	vin_mipi u_vin_mipi (
 		.clk         (sys_clk),
 		.rst_n       (sys_rst_n),
+		.status_word (pomo_status_word),
+		.status_toggle(pomo_status_toggle),
 		.mipi_clk_p  (mipi_clk_p),
 		.mipi_clk_n  (mipi_clk_n),
 		.mipi_lane0_p(mipi_lane0_p),
@@ -273,6 +277,7 @@ module top (
 		.mode_cmd_valid(selected_mode_cmd_valid),
 		.mode_cmd_value(selected_mode_cmd_value),
 		.reinit_cmd_valid(selected_reinit_cmd_valid),
+		.status_fault_input(mipi_stream_fault),
 		.bo_clk     (bo_clk),
 		.bo_vsync   (bo_vsync),
 		.bo_de      (bo_de),
@@ -283,6 +288,8 @@ module top (
 		.bi_den     (bi_den),
 		.bi_data    (bi_data),
 		.active_mode(active_mode),
+		.status_word(pomo_status_word),
+		.status_toggle(pomo_status_toggle),
 		.epd_gdclk  (epd_gdclk_raw),
 		.epd_gdsp   (epd_gdsp_raw),
 		.epd_sdclk  (epd_sdclk_raw),

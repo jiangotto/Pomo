@@ -13,3 +13,10 @@ set_clock_groups -asynchronous -group [get_clocks {lp_bit_clk}] -group [get_cloc
 
 # DHCEN's CE changes only at HS burst start/stop, not on every HS bit.
 set_false_path -to [get_pins {u_vin_mipi/u_mipi_rx_custom/u_hs_clock_enable/CE}]
+
+# Lane 0 is driven only by the LP read responder while the HS receiver is
+# idle.  The responder ignores OL/OB whenever its OE is active, so its output
+# is not a synchronous HS data input to the deserializer.  The physical
+# OE-to-pad path is still timed normally by the I/O constraints.
+set_false_path -from [get_pins {u_vin_mipi/u_lp_readback/*/Q}] -to [get_pins {u_vin_mipi/u_mipi_rx_custom/g_lane[0].u_deserializer/u_deserializer/*}]
+set_false_path -from [get_pins {u_vin_mipi/lp_data1_d1_*/Q}] -to [get_pins {u_vin_mipi/u_mipi_rx_custom/g_lane[0].u_deserializer/u_deserializer/*}]

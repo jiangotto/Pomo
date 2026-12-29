@@ -190,7 +190,7 @@ panel-init-sequence = [
 
 `23` is the DSI data type for Generic Short Write with two parameters, `0A` is a 10 ms delay after transmission, `02` is the payload length, and `50 0C` is Pomo's display-mode command. Startup commands are received over LPDT, so they do not have to wait for HS video or IODELAY training. To select another mode, replace the final byte with `08`, `0A`, or `0B` from the table above. `EPD_DEFAULT_MODE` remains the fallback when no mode command is received. Other hosts or panel drivers may use a different device-tree command format; do not assume this five-byte wrapper is universal.
 
-During active video, insert commands as HS short packets while the DSI controller remains in video mode. Do **not** switch the DesignWare DSI host's `MODE_CFG` to command mode and back: doing so restarts the video packetizer at an arbitrary horizontal phase and can shift the image. A Linux kernel panel/bridge driver should normally issue the packet through `mipi_dsi_generic_write()`. If a diagnostic register-level tool is used, it must leave `MODE_CFG`, `VID_MODE_CFG`, and the running video timing unchanged and only enqueue the HS short packet through the generic-command FIFO.
+During active video, insert control writes as HS short packets while the DSI controller remains in video mode. Do **not** switch the DesignWare DSI host's `MODE_CFG` to command mode and back: doing so restarts the video packetizer at an arbitrary horizontal phase and can shift the image. A Linux kernel panel/bridge driver should normally issue the packet through `mipi_dsi_generic_write()`. If a diagnostic register-level tool is used, it must leave `MODE_CFG`, `VID_MODE_CFG`, and the running video timing unchanged and only enqueue the HS short packet through the generic-command FIFO.
 
 The power request defaults to ON, but in the normal MIPI build the physical panel rails remain off until the dynamically configured pixel PLL is ready and locked. `51 00` first clamps the complete EPD interface to its inactive levels, then places the selected PMIC in standby. For SY7636A this clears `ON_OFF` while keeping `EN` high so I2C remains available; for TPS65185 it lowers `PWRUP`. After `51 01`, Pomo waits for the PMIC and HyperRAM, returns to `INIT_IDLE`, and performs `INIT_CLEARING` before normal updates resume. `EPD_INTERNAL_TEST` does not require a MIPI lock and powers the PMIC from the internal test path.
 
@@ -202,7 +202,7 @@ Runtime LUT upload over MIPI has been removed. The FPGA accepts no Generic Long 
 
 The [MI waveform editor](Firmware/V2/scripts/waveform_editor/index.html) opens, creates, edits and saves MI files. It displays all 256 transitions across all 64 stored frames. See the [editor guide](Firmware/V2/scripts/docs/WAVEFORM_EDITOR.md) and the reorganized [scripts directory](Firmware/V2/scripts/README.md).
 
-On-demand video frames for a static page are specified in [DSI on-demand video](Firmware/V2/scripts/docs/DSI_ON_DEMAND.md).
+On-demand video frames for a static page are specified in [DSI on-demand video](Firmware/V2/scripts/docs/DSI_ON_DEMAND.md). The optional LP DCS 53 response reports the last completed frame and its sequence number. Recheck the panel timing, waveform, fit and physical LP output when changing displays.
 
 ### Determining the MIPI scan timing
 

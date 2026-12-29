@@ -29,6 +29,8 @@
         <File path="src/mipi_dsi_csi2_rx/mipi_dsi_csi2_rx.v" type="file.verilog" enable="1"/>
         <File path="src/mipi_dsi_rx_custom.v" type="file.verilog" enable="1"/>
         <File path="src/mipi_lpdt_rx.v" type="file.verilog" enable="1"/>
+        <File path="src/mipi_status_cdc.v" type="file.verilog" enable="1"/>
+        <File path="src/mipi_lp_readback.v" type="file.verilog" enable="1"/>
         <File path="src/mipi_pll_odiv_ctrl.v" type="file.verilog" enable="1"/>
         <File path="src/mipi_rx_advance/mipi_rx_advance.v" type="file.verilog" enable="1"/>
         <File path="src/mu_dbsync.v" type="file.verilog" enable="1"/>

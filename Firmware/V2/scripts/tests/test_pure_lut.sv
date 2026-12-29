@@ -19,6 +19,7 @@ module test_pure_lut;
         .clk(clk), .sys_ready(1'b1), .rst(rst),
         .vin_vsync(vsync), .vin_hsync(1'b0), .vin_de(1'b0), .vin_pixel(4'd0),
         .mode_cmd_valid(mode_valid), .mode_cmd_value(mode), .reinit_cmd_valid(reinit),
+        .status_fault_input(1'b0), .status_word(), .status_toggle(),
         .bi_den(1'b0), .bi_data(16'd0), .active_mode(active_mode),
         .bi_clk(), .bi_vsync(), .bi_de(), .bo_clk(), .bo_vsync(), .bo_de(), .bo_data(),
         .epd_gdclk(epd_gdclk), .epd_gdsp(epd_gdsp), .epd_sdclk(epd_sdclk),
@@ -185,6 +186,58 @@ module test_pure_lut;
             $fatal(1, "The next transition did not start from the completed target");
     endtask
 
+    // Exercise the real frame accumulator near the selected raster boundary.
+    // Only pixel production and the previous count are stubbed. Feed the
+    // final pixel through the counter and leave room for the registered check.
+    task check_snapshot(input integer count, input bit busy, input bit fault,
+                        input [3:0] expected);
+        reg [7:0] old_seq;
+        reg old_toggle;
+        begin
+            old_seq = dut.status_word[7:0];
+            old_toggle = dut.status_toggle;
+            force dut.frame_valid = 1'b1;
+            force dut.s4_active = 1'b1;
+            force dut.pixel_busy = busy;
+            force dut.status_fault_input = fault;
+            dut.active_count = count - 1;
+            @(negedge clk);
+            force dut.s4_active = 1'b0;
+            force dut.pixel_busy = 1'b0;
+            force dut.status_fault_input = 1'b0;
+            repeat (3) @(negedge clk);
+            next_frame();
+            if (dut.status_word !== {expected, old_seq + 8'd1} ||
+                dut.status_toggle !== ~old_toggle || dut.active_count !== 0)
+                $fatal(1, "Frame count=%0d busy=%b fault=%b expected=%h got=%h",
+                       count, busy, fault, expected, dut.status_word);
+        end
+    endtask
+
+    task check_geometry;
+        integer total;
+        begin
+            total = `DEFAULT_HACT * `DEFAULT_VACT;
+            rst = 1;
+            mode_valid = 0;
+            reinit = 0;
+            repeat (3) @(negedge clk);
+            rst = 0;
+            repeat (3) @(negedge clk);
+            next_frame();
+            repeat (`CLEAR_FRAMES + 1) next_frame();
+            if (dut.init_state !== 2 || dut.ACTIVE_PIXELS != total)
+                $fatal(1, "Invalid initialization or raster");
+            check_snapshot(total - 1, 0, 0, 4'h6);
+            check_snapshot(total,     0, 0, 4'hA);
+            check_snapshot(total + 1, 0, 0, 4'h6);
+            check_snapshot(total,     1, 0, 4'h2);
+            check_snapshot(total,     0, 1, 4'h6);
+            check_snapshot(total,     0, 0, 4'hA);
+            $display("FRAME_STATUS_PASS %0d x %0d", `DEFAULT_HACT, `DEFAULT_VACT);
+        end
+    endtask
+
     initial begin
         force dut.s3_bi_pixel = pixel_state;
         force dut.s4_bi_pixel = pixel_state;
@@ -193,6 +246,7 @@ module test_pure_lut;
         play(1, 0);
         play(64, 1);
         check_auto_lut();
+        check_geometry();
         $display("AUTO_LUT_PASS");
         $display("PURE_LUT_PASS");
         $finish;

@@ -24,6 +24,7 @@ module pomo (
 	input  wire         mode_cmd_valid,
 	input  wire [3:0]   mode_cmd_value,
 	input  wire         reinit_cmd_valid,
+	input  wire         status_fault_input,
 
 	output wire         bo_clk,
 	output wire         bo_vsync,
@@ -35,6 +36,8 @@ module pomo (
 	input  wire         bi_den,
 	input  wire [15:0]  bi_data,
 	output reg  [3:0]   active_mode,
+	output wire [11:0]   status_word,
+	output wire         status_toggle,
 
 	output wire         epd_gdclk,
 	output wire         epd_gdsp,
@@ -91,6 +94,8 @@ module pomo (
 	reg        frame_first_line;
 	reg        vsync_just_hit;
 	localparam SCAN_COUNT_WIDTH = $clog2(VFP + VSYNC + VBP + VACT);
+	localparam [SCAN_COUNT_WIDTH-1:0] FRAME_LAST_LINE =
+		VFP + VSYNC + VBP + VACT - 1'b1;
 	reg [SCAN_COUNT_WIDTH-1:0] scan_v_cnt;
 	reg [5:0]  al_framecnt;
 	wire start_pure_lut;
@@ -163,6 +168,11 @@ module pomo (
 			end else if (frame_autolut_pending && autolut_quiet == AUTOLUT_QUIET_FRAMES - 1'b1) begin
 				autolut_start <= 1;
 				autolut_running <= 1;
+				autolut_quiet <= 0;
+			end else if (!frame_autolut_pending) begin
+				// The quiet-window counter describes pending updates only. Keeping
+				// it saturated while the screen is already idle would otherwise
+				// prevent the waveform from ever being reported as complete.
 				autolut_quiet <= 0;
 			end else if (autolut_quiet < AUTOLUT_QUIET_FRAMES - 1'b1) begin
 				autolut_quiet <= autolut_quiet + 1'b1;
@@ -579,6 +589,7 @@ module pomo (
 	wire [15:0] proc_bo;
 	wire [1:0] proc_lut_rd = s4_lut_rd;
 	wire [1:0] proc_output;
+	wire       pixel_busy;
 
 	pixel_processing u_pixel_processing(
 		.sys_mode(sys_mode),
@@ -593,14 +604,104 @@ module pomo (
 		.autolut_start(autolut_start),
 		.autolut_activity(pixel_autolut_activity),
 		.autolut_pending(pixel_autolut_pending),
+		.pixel_busy(pixel_busy),
 		.clear_frame_cnt(clear_frame_cnt)
 	);
+
+	// ============================================================
+	// Completed-frame status snapshot
+	//
+	// Bits 11:8 hold idle, fault, initialization complete and mode pending.
+    // Bits 7:0 count frame boundaries modulo 256, including rejected frames.
+    // The pixel predicate is evaluated from the registered s4 result on the
+	// following clock. This keeps readback status out of the existing POMO
+	// pixel path while retaining a conservative per-frame busy accumulator.
+	reg        status_ready_q;
+	reg        status_pixel_busy_d;
+	localparam integer ACTIVE_PIXELS = `EPD_HACT * `EPD_VACT;
+    localparam integer ACTIVE_COUNT_BITS = $clog2(ACTIVE_PIXELS + 1);
+    reg [ACTIVE_COUNT_BITS-1:0] active_count;
+    reg complete;
+    always @(posedge clk) begin
+        if (rst || !sys_ready_clk || vin_vsync_rise) active_count<=0;
+        else if (s4_active && frame_valid) active_count<=active_count+1'b1;
+        complete <= (active_count == ACTIVE_PIXELS);
+    end
+	reg        frame_busy_accum;
+	reg        frame_fault_seen;
+	reg [7:0]  status_sequence;
+	reg [3:0]  status_flags_hold;
+	reg        status_toggle_reg;
+	reg [1:0]  current_pixel;
+
+	assign status_toggle = status_toggle_reg;
+	assign status_word = {
+		!status_flags_hold[3] && !status_flags_hold[0],
+		status_flags_hold[3:1],
+		status_sequence
+	};
+
+	wire frame_end = frame_valid && vin_hsync_rise &&
+	                 (scan_v_cnt == FRAME_LAST_LINE);
+	// Share the pending comparator between the registered target and a mode
+	// command that arrives in the same cycle as a frame boundary.
+	wire       status_mode_cmd =
+		mode_cmd_valid && is_display_mode(mode_cmd_value);
+	wire [3:0] status_requested_mode =
+		status_mode_cmd ? mode_cmd_value : requested_mode;
+	wire status_mode_pending =
+		(status_requested_mode != active_mode) ||
+		reinit_pending || reinit_cmd_valid;
+	wire status_global_pending =
+		(init_state != INIT_NORMAL) ||
+		status_mode_pending ||
+		autolut_running || autolut_start || frame_autolut_pending ||
+		frame_autolut_activity;
+
+	wire status_frame_busy =
+		status_global_pending || frame_busy_accum || status_pixel_busy_d;
+	wire status_fault =
+		frame_fault_seen || status_fault_input || !sys_ready_clk ||
+		!is_display_mode(active_mode) || !complete;
+	wire [3:0] status_flags = {
+		status_fault,
+		(init_state == INIT_NORMAL),
+		status_mode_pending,
+		status_frame_busy
+	};
+
+	always @(posedge clk) begin
+		if (rst) begin
+			status_ready_q       <= 1'b0;
+			status_pixel_busy_d  <= 1'b0;
+
+			frame_busy_accum     <= 1'b0;
+			frame_fault_seen     <= 1'b0;
+			status_sequence      <= 8'd0;
+			status_flags_hold    <= 4'b1000;
+			status_toggle_reg    <= 1'b0;
+		end else begin
+			status_ready_q       <= sys_ready_clk;
+			status_pixel_busy_d  <= s4_active && pixel_busy;
+			if (!sys_ready_clk || vin_vsync_rise) begin
+                frame_busy_accum <= 0;
+                frame_fault_seen <= !sys_ready_clk;
+                if (sys_ready_clk || status_ready_q) begin
+                    status_flags_hold <= status_flags;
+                    status_sequence <= status_sequence + 1'b1;
+                    status_toggle_reg <= ~status_toggle_reg;
+                end
+            end else begin
+                if (status_pixel_busy_d && frame_valid) frame_busy_accum <= 1;
+                if (status_fault_input) frame_fault_seen <= 1;
+            end
+		end
+	end
 
 	// Output
 	assign pixel_comb = frame_valid ? proc_output : 2'b00;
 	assign bo_pixel_comb = frame_valid ? proc_bo : proc_bi;
 
-	reg [1:0] current_pixel;
 	always @(posedge clk) begin
 		current_pixel <= (s4_active) ? pixel_comb : 2'b0;
 		bo_data <= bo_pixel_comb;

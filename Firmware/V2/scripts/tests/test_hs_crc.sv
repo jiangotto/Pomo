@@ -1,6 +1,8 @@
 `timescale 1ns/1ps
 module test_hs_crc;
  parameter CRC_CHECK=1;
+ parameter WIDTH=0;
+ parameter EVEN_HEADERS=0;
  reg clk=0, rst=0, ready=0;
  reg [31:0] data=0;
  reg [5:0] refdt=6'h3e;
@@ -23,14 +25,25 @@ module test_hs_crc;
  .reset_n(rst),.clk_word(clk),.ready(ready),.ref_dt(refdt),.data_in(data),
  .sp_en(rs),.lp_en(rl),.lp_av_en(ra),.ecc_ok(rk),.ecc(recc),.wc(rw),.vc(rv),.dt(rd),
  .sp_wc(rsw),.sp_dt(rsd),.payload(rp),.payload_dv(rm),.long_packet_done(rdone),.payload_crc_ok(rcrc));
- mipi_dsi_rx_custom #(.CHECK_CRC(CRC_CHECK)) c(.reset_n(rst),.clk_word(clk),.ready(ready),.ref_dt(refdt),.data_in(data),.sp_en(cs),.lp_av_en(ca),.ecc_ok(ck),.ecc(ce),.wc(cw),.vc(cv),.dt(cd),.sp_wc(sw),.sp_dt(sd),.payload(cp),.payload_dv(cm),.long_packet_done(done),.payload_crc_ok(crcok));
+ mipi_dsi_rx_custom #(.CHECK_CRC(CRC_CHECK),.RGB_LINE_BYTES(3*WIDTH),.EVEN_HEADERS(EVEN_HEADERS)) c(.reset_n(rst),.clk_word(clk),.ready(ready),.ref_dt(refdt),.data_in(data),.sp_en(cs),.lp_av_en(ca),.ecc_ok(ck),.ecc(ce),.wc(cw),.vc(cv),.dt(cd),.sp_wc(sw),.sp_dt(sd),.payload(cp),.payload_dv(cm),.long_packet_done(done),.payload_crc_ok(crcok));
  always #5 clk=~clk;
  integer caseid=-1,cycle=0,k;
+ integer results=0;
+ reg expect_ok=0;
+ // WIDTH=0 retains the original reference contract, including CRC timing.
+ // Configured video paths report a registered verdict for each RGB line.
  always @(posedge clk) begin
  cycle=cycle+1; #1;
  if(rst && ready)begin
- if({cs,ca,ck,ce,cw,cv,cd,sw,sd,cp,cm,done,crcok} !== {rs,ra,rk,recc,rw,rv,rd,rsw,rsd,rp,rm,rdone,rcrc})
+ if({cs,ca,ck,ce,cw,cv,cd,sw,sd,cp,cm} !== {rs,ra,rk,recc,rw,rv,rd,rsw,rsd,rp,rm})
  $fatal(1,"CRC sharing mismatch case=%0d cycle=%0d",caseid,cycle);
+ if(WIDTH==0 && {done,crcok} !== {rdone,rcrc})
+    $fatal(1,"Generic CRC mismatch case=%0d cycle=%0d",caseid,cycle);
+ if(caseid>=200 && done)begin
+    results=results+1;
+    if(crcok !== expect_ok)
+        $fatal(1,"RGB line verdict case=%0d expected=%b actual=%b",caseid,expect_ok,crcok);
+ end
  end
  end
  reg [7:0] stream[0:131071];
@@ -62,6 +75,7 @@ module test_hs_crc;
  $display("END %0d",caseid);
  end endtask
  initial begin
+ if(WIDTH==0)begin
  for(t=0;t<150;t=t+1)begin
  startcase(t,0);
  // Odd/even ignored packet lengths rotate every subsequent header position.
@@ -83,6 +97,25 @@ module test_hs_crc;
  endcase
  lp(l,6'h29,0,0);header(6'h23,16'h0b50,0,0);send();
  end
+ end else begin
+ // Vary the preceding blank packet length to rotate all four header offsets.
+ // A valid CRC cannot rescue a bad header or incorrect line length.
+ for(t=0;t<4;t=t+1)begin
+    for(l=0;l<4;l=l+1)begin
+        startcase(200+t*4+l,0);
+        results=0;
+        expect_ok=(l==0 || (l==1 && CRC_CHECK==0)) && !(EVEN_HEADERS && t[0]);
+        lp(4+t,6'h19,0,0);
+        lp(3*WIDTH-(l==3 ? 3 : 0),6'h3e,0,l==2);
+        if(l==1) stream[len-1]=stream[len-1]^1;
+        // Nonzero bytes of the following header must stay outside the CRC.
+        header(6'h23,16'h0b50,0,0);
+        send();
+        if(results!=1) $fatal(1,"expected one RGB verdict in case %0d",caseid);
+    end
+ end
+ end
+ $display("RGB_LINE_CRC_PASS");
  $display("HS_CRC_EQ_PASS lanes=2 CRC_CHECK=%0d",CRC_CHECK);$finish;
  end
 

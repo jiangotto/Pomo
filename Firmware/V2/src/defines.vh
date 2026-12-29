@@ -27,6 +27,9 @@
 // Boot-time CRC eye scan. The static values remain safe fallback points if no
 // sufficiently wide error-free interval is found on a lane.
 `define MIPI_RX_AUTO_TRAIN  1
+// Set to 0 if the host places RGB headers at odd byte offsets.
+// RGB888 line length follows DEFAULT_HACT, including odd pixel counts.
+`define MIPI_RX_EVEN_HEADERS 1
 
 // === EPD source bus width ===
 // The processing pipeline produces one 2-bit pixel per clock. The Source
@@ -51,7 +54,7 @@
 `define DEFAULT_VFP         8'd3
 `define DEFAULT_VSYNC       8'd5
 `define DEFAULT_VBP         8'd20
-`define DEFAULT_VACT        10'd684
+`define DEFAULT_VACT        12'd684
 `define DEFAULT_HFP         8'd48
 `define DEFAULT_HSYNC       8'd32
 `define DEFAULT_HBP         8'd80

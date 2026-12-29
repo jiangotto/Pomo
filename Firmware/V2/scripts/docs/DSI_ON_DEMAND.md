@@ -1,6 +1,6 @@
 # DSI 按需视频传输（Clock Lane 连续 HS）
 
-本协议用于页面静止后停止重复发送 Video Mode 图像，UI 更新时再恢复。首版目标是在不增加
+本协议用于页面静止后停止重复发送 Video Mode 图像，UI 更新时再恢复。目标是在不增加
 POMO 暂停状态机、不停像素 PLL、不切断 HyperRAM 和面板供电的前提下，消除静止画面的
 帧重发。
 
@@ -13,7 +13,7 @@ POMO 暂停状态机、不停像素 PLL、不切断 HyperRAM 和面板供电的�
 - 不新增 `54` 暂停命令，也不增加 `INIT_PAUSED`。POMO 的加载/清屏状态机保持原样。
 - `50/51/52` 的语义不变；`50` 发送与已保留模式相同的值时仍更新寄存器，但不再请求 PHY
   IODELAY 重训。不同模式值、`51` 和 `52` 仍按原逻辑处理。
-- **此首版不是整条 DSI 回 LP。** Clock Lane 必须持续输出 HS 时钟。若 Clock Lane 也
+- **仅数据通道回到 LP。** Clock Lane 必须持续输出 HS 时钟。若 Clock Lane 也
   停到 LP，当前像素 PLL 的参考时钟会消失，动态 ODIV 和失锁复位链会触发重新训练、
   视频域复位和 `INIT_CLEARING`。严格停时钟需要独立的时钟保持/切换方案，不在本版范围。
 
@@ -22,12 +22,12 @@ POMO 暂停状态机、不停像素 PLL、不切断 HyperRAM 和面板供电的�
 Host 保持 Video Mode 的配置和行场时序不变，仅控制何时输出完整帧：
 
 1. 更新期间保持正常 Video Mode，可用连续 HS；每帧必须包含完整尾部 VFP、VSE。
-2. 屏幕最后一次内容变化后，继续发送相同的完整帧，直到最坏 EPD 波形已经结束。
+2. 屏幕最后一次内容变化后，继续发送相同的完整帧，在帧间通过 LP 读取已完成帧的状态。
 3. 在最后一次 VOP/DSI 帧完成后的边界停止发送像素数据；Data Lane 保持 LP11，不再发
    VSS、HSS、RGB 长包或只含同步包的“空帧”。
 4. 需要更新时从新的 VSS 开始发送完整帧。Clock Lane 和 DSI 配置始终保持不变。
 
-当前时序为 1216×684、输入 `VBP=20`、85 Hz 级像素率：每行 1376 像素时钟，每帧
+默认面板示例为 1216×684、输入 `VBP=20`、85 Hz 级像素率：每行 1376 像素时钟，每帧
 `VSYNC 5 + VBP 20 + VACT 684 + VFP 3 = 712` 行。一帧约 11.66 ms。
 
 一次帧只有发完最后一个 VFP 行后，[pomo.v](../../src/pomo.v) 的
@@ -55,25 +55,35 @@ Clock Lane 连续 HS 时，以下状态在静止空档保持不变：
 如果中途破坏了帧，例如未发完 VFP 就停流，则不属于本协议支持的安全暂停；下一 VSS 按
 既有 B2P 恢复路径处理，不能保证首帧无丢弃。
 
-## 帧数保护和冷启动
+## 通过 LP 回读已完成帧
 
-FPGA 没有 DSI 反向读回、BTA 或状态 GPIO，Host 不能读取 `v_ready`。首版由 Host 使用
-确定性帧数保护；期间不得改变 framebuffer 内容。
+在 Video Mode、连续 HS 时钟、正常扫描期间，主机通过 VC0 先设最大回包长度为 2
+（DT 37），再发 DCS Read（DT 06，数据 53 00），允许 BTA。两个短包可以共用一次
+Escape，也可以分开。FPGA 校验头部 ECC，在读请求到来时锁存最近一次完成帧的状态。
+Lane 0 依次发送 LPDT 入口字节 87、DT 22、标志、8 位帧号和 ECC。这里的 53 是
+Pomo 的协议扩展，使用前须确认两端固件匹配。
 
-| 场景 | 建议连续完整帧数 | 说明 |
-|---|---:|---|
-| 正常更新后通用保护 | **180 帧（约 2.1 s）** | 覆盖 Auto LUT 运行中的旧波形、快响应、60 帧静默窗和 48 帧 LUT |
-| Pure LUT `0E` 且模式已知 | 100 帧 | 任意相位捕获最多约 96 帧 |
-| Fast Mono `08/0A` | 16 帧 | 正常过渡约 10 帧，留余量 |
-| Fast Grey `0B` | 24 帧 | 覆盖单色驱动、holdoff 和最终灰度阶段 |
-| 冷启动或执行 `50` 改模式、`51`、`52` 后 | **163 帧（约 1.9 s）** | 覆盖 PLL/训练、32 帧清屏和后续波形；保守使用 180 帧亦可 |
+| 标志 | 含义 | 主机处理 |
+|---|---|---|
+| A9 | 正常模式，完整画面且波形已结束 | 仅在确认帧号前进后允许停扫 |
+| 21 | 正在刷新 | 保持扫描 |
+| 其他、超时或错包 | 启动、切换、帧异常或读取失败 | 丢弃参考帧，保持扫描 |
 
-如果软件能可靠记录当前模式和最后一次内容变化时刻，可按上表缩短保护时间；否则统一使用
-180 帧。模式切换或上报内容更新时，保护计数立即重新开始。
+帧号按模 256 递增，异常帧也占用序号。开始绘制时先恢复扫描并清除参考帧，最后一次
+提交后再建立新参考。取正常回包的帧号为参考，后续必须读到 A9，且相对参考的无符号
+8 位差值处于 2 至 127。停扫前再次确认没有新绘制请求。定时器只安排检查，不授权停扫。
+无法观测写入的前台程序保持连续扫描。
+
+换屏时调整 [defines.vh](../../src/defines.vh) 的输入时序。每行 RGB888 负载按
+DEFAULT_HACT × 3 校验。有效像素计数和计数器位宽由 EPD_HACT × EPD_VACT 推导，
+包括启用像素重排时。每行需一个完整 RGB888 包。默认精简 CRC 路径支持偶数字节
+位置的包头，若主机允许奇数偏移，将 MIPI_RX_EVEN_HEADERS 设为 0 后重新核算资源。
+解析器的 RGB_LINE_BYTES=0 保留通用变长包校验。双通道配置、物理总线宽度、源极对齐、
+内存带宽、面板电压、时序、波形与 LP 输出电气裕量仍须按板核定。
 
 ## Linux/DRM 最小接口
 
-Linux 侧只需要一个“暂停/恢复 VOP 帧输出”的受控入口，不需要新增 DSI 包：
+主机需要帧间 LP 状态读取和受控的 VOP 暂停/恢复入口。
 
 - **暂停**：在完整帧结束时让旧 VOP 进入 standby（`SYS_CTRL2(0x18).bit1=1`），等待
   `DSP_HOLD_VALID` 中断，随后 Data Lane 应完全空闲。不要调用 panel unprepare、encoder
@@ -109,27 +119,35 @@ POMO 状态层保持幂等；本版也让相同的 HS `50 0E` 不再触发 IODEL
 Clock Lane HS 和 HyperRAM 内部时钟仍然运行。进一步降低静态功耗需要另行验证 Clock Lane
 停时钟时的像素时钟保持或 HyperRAM 混合休眠。
 
-## 首版构建和回归
+## 构建与复核
 
-基于 `1a31881`，使用 `place_option=0 / route_option=1` 完整构建：
+在仓库根目录使用 Python 3 和 Gowin 1.9.12 build 82029，构建目录必须是新目录。
 
-- PnR Logic：`4498/4608 -> 4401/4608`（4021 LUT + 380 ALU）；
-- Register：`2450 -> 2460`；CLS `2300/2304 -> 2295/2304`；BSRAM 保持 `9/10`；
-- 最差 Setup `+0.004 ns -> +0.031 ns`，最差 Hold `+0.325 ns`，均 0 违例；
-- 综合网表确认 `u_clk_ibuf.HSREN` 接 `VCC`，两个 Data Lane 的 `HSREN` 仍接
-  `hs_en_reg`；
-- 位流 [Pomo.fs](../../impl/pnr/Pomo.fs)，SHA-256
-  `6CBC1C2549AA66459B97AF57850C4CC962BB76013B1089446F83D78A79875789`。
+```powershell
+python Firmware/V2/scripts/stage_dcs.py tmp/dcs53-new
+Push-Location tmp/dcs53-new
+& 'D:/Gowin/Gowin_V1.9.12_x64/IDE/bin/gw_sh.exe' build.tcl
+python ../../Firmware/V2/scripts/apply_drive.py impl/pnr/Pomo.fs DAE2.fs
+Pop-Location
+```
 
-回归通过：`test_hs_commands`（同值 HS `50 0E` 不重训、旧上传命令拒绝）、
-`test_on_demand_b2p`、`test_pure_lut`、`test_lp_short`、`test_hs_crc`、
-`test_mipi_pixel_fifo`、`test_wvfmlut_rom`、`test_fb_state_packer` 及波形编辑器测试。
+默认 1216×684 工程使用 4480/4608 Logic 和 9/10 BSRAM。原始输出的 User Code 为
+8E2D。DAE2 是本板 SRAM 测试配置的 User Code，包含经板测的 Lane 0 输出驱动位调整。
+脚本只接受完整配置体匹配的指定器件和布局，另存新文件，并复核输出。保留原始位流。
+该调整仅供这块板临时验证，不能直接套用到其他布局、引脚或屏幕。未测定模拟裕量。
+请核对 CK3000 和 TA1123 的 PLL 标称时钟与实际时钟约束。
 
-## 真机联调记录
+另两组离线构建使用共享的四级移位选择器，映射为 Gowin LUT3，保留原有流水线。
 
-RK3506 配合 VOP `scan_standby` 入口完成连续 5 次暂停/恢复，VOP IRQ 在暂停期间不增、
-恢复后约 82 Hz 递增，无 timeout 或错误。实体屏画面完整，无缺行、偏移；触摸可立即唤醒。
-联调期间整机功率表读数约为：待机 `1.32 W`，触摸唤醒后 `1.50 W`。
+```powershell
+python Firmware/V2/scripts/stage_dcs.py tmp/test800 --size 800 600 --explicit-mux
+python Firmware/V2/scripts/stage_dcs.py tmp/test1024 --size 1024 768 --explicit-mux --place 1
+```
 
-位流已归档为 `outputs/pomo-firmware/pomo-fpga-dsi-on-demand.fs`；构建目录中的
-`Pomo.fs` 不作为 Git 文件提交。
+进入相应目录只运行 gw_sh.exe build.tcl。两组配置在参考时钟约束下均无 setup/hold 违例。
+1024×768 使用默认布局 0 时有 4 个 setup 违例。参数只替换有效区域，不能据此直接上屏。
+重新核对板级参数和完整时序报告，再验证实物。其他布局禁止套用 DAE2 驱动补丁。
+
+回归入口位于 scripts/tests。test_hs_crc.py 核对变长包、行宽、对齐和坏包。
+test_pure_lut.py 核对不同有效像素数、重排、忙状态和异常帧。test_dcs_status.py
+核对请求、快照、序号、回包和方向交接。test_on_demand_b2p.py 核对长空闲后的像素流。

@@ -11,6 +11,7 @@ module mipi_lpdt_rx (
     output reg sp_en,
     output reg [5:0] dt,
     output reg [15:0] wc,
+    output reg [1:0] vc,
     output reg event_valid,
     output reg [2:0] event_type,
     output reg [7:0] event_data,
@@ -137,7 +138,7 @@ module mipi_lpdt_rx (
     always @(posedge clk or negedge rst_n) begin
         if(!rst_n) begin
             packet_phase<=HEADER; header_count<=0;
-            sp_en<=0; event_valid<=0; dt<=0; wc<=0;
+            sp_en<=0; event_valid<=0; dt<=0; wc<=0; vc<=0;
         end else begin
             sp_en<=0; event_valid<=0;
             if(rx_entry) begin
@@ -152,8 +153,15 @@ module mipi_lpdt_rx (
                         if(header_count!=3) header<={rx_byte,header[23:8]};
                         else if(rx_byte!=header_ecc(header)) begin
                             event_valid<=1; event_type<=2; event_data<=0; packet_phase<=IGNORE;
-                        end else if(header[5:0]==6'h23) begin
+                        end else if(header[5:0]==6'h37) begin
+                            // Set Maximum Return Packet Size can share Escape with
+                            // the next read. ECC was checked above. Do not write registers.
+                            header_count<=0;
+                            packet_phase<=HEADER;
+                        end else if((header[5:0]==6'h23) ||
+                                    (header[5:0]==6'h06)) begin
                             sp_en<=1; dt<=header[5:0]; wc<=header[23:8];
+                            vc<=header[7:6];
                         end else if(header[5:0]==6'h29) begin
                             if(header[23:8]==0) begin
                                 event_valid<=1; event_type<=2; event_data<=0; packet_phase<=IGNORE;

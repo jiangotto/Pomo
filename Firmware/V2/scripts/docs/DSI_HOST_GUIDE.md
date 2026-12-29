@@ -12,7 +12,7 @@ Pomo 定义的是线上 DSI 短包协议。ESP32-P4、其他有 DSI Host 的单�
 | 命令速度 | 模式下可统一选 HS 或 LP；视频运行期用 HS | 视频运行时仍让命令默认走 LP |
 | 发送时机 | LP：上电初始化，视频之前；HS：视频运行期间 | 为发包切换 Host 到 command mode，会打断视频包序列 |
 
-本协议使用 VC=0，不请求 ACK，不开启 BTA/读回等待；当前 FPGA 没有命令确认返回通路。Host 生成包头 ECC。不要让电源、重初始化或模式切换任务并发插入；也不要通过停止 Host 时钟或切到 command mode 来“暂停”显示。
+上述写命令使用 VC=0，不请求 ACK 或 BTA。帧间状态读取单独使用 LP DCS 53 和 BTA。Host 生成包头 ECC。不要让电源、重初始化或模式切换任务并发插入；也不要通过停止 Host 时钟或切到 command mode 来“暂停”显示。
 
 Generic Long Write（`DT=0x29`）不承载任何 Pomo 功能；`0x29` 作为 DCS 的命令字节（显示开启）也不是 Generic Long Write。短包的两个数据字节在 DSI 头部，不应额外附加长度字节。
 
@@ -66,10 +66,10 @@ AUTO LUT 仍能在跨黑白半区时快速响应。已处于黑或白的像素�
 
 LP 从 Lane 0 接收 Generic Short Write，系统时钟驱动，因此可在 HS 时钟完全停止时初始化。模式、电源和重新初始化短命令支持 LP；运行期仍建议使用 HS。LP 建议低码率起步，Mark/Space 各电平至少保持约 3 个 27 MHz 系统时钟周期；物理链路和设备 SDK 仍需实测。
 
-LP 仅接收 Generic Short Write；长包接收接口不连接业务后端，运行期 LUT 上传不支持 HS 或 LP。
+LP 还接收最大返回长度和 DCS 状态读请求。长包接收接口不连接业务后端，运行期 LUT 上传不支持 HS 或 LP。
 
 ## 页面静止后按需发送视频帧
 
 页面静止后停止重复 Video Mode 帧时，首版采用 Clock Lane 连续 HS、Data Lane 在完整帧后
-回 LP11 的方案，不需要新增 DSI 暂停命令。Linux 侧入口、帧数保护和恢复边界见
+回 LP11 的方案，不需要新增 DSI 暂停命令。Linux 侧入口、完成判定和恢复边界见
 [DSI 按需视频传输](DSI_ON_DEMAND.md)。

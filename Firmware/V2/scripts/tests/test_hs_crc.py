@@ -1,4 +1,4 @@
-"""Compare all HS parser outputs against commit 062a5c5, cycle by cycle."""
+"""Compare HS data and headers against 062a5c5 and check the V2 RGB training CRC."""
 import argparse
 from pathlib import Path
 import subprocess
@@ -31,13 +31,16 @@ def main():
         run("vlib", ["work"], "vlib.log")
     run("vlog", ["-sv", out / "reference.v", src / "mipi_dsi_rx_custom.v",
                  scripts / "test_hs_crc.sv"], "compile.log")
-    for crc in (0, 1):
+    for crc, width, even in [(0, 0, 0), (1, 0, 0), (0, 1216, 1)] + [
+            (1, w, e) for w in (800, 801, 802, 803, 1216, 1440) for e in (0, 1)]:
+        label = f"crc{crc}-width{width}-even{even}"
         log = run("vsim", ["-c", "-onfinish", "exit", f"-gCRC_CHECK={crc}",
+                            f"-gWIDTH={width}", f"-gEVEN_HEADERS={even}",
                             "work.test_hs_crc", "-do", "onbreak {quit -code 1}; run -all; quit -f"],
-                  f"lanes2-crc{crc}.log")
-        if "HS_CRC_EQ_PASS" not in log or "** Fatal" in log:
+                  f"{label}.log")
+        if "HS_CRC_EQ_PASS" not in log or "RGB_LINE_CRC_PASS" not in log or "** Fatal" in log:
             raise RuntimeError(log)
-        print(f"HS_CRC_EQ_PASS lanes=2 CRC_CHECK={crc}", flush=True)
+        print(f"HS_CRC_EQ_PASS RGB_LINE_CRC_PASS {label}", flush=True)
 
 
 if __name__ == "__main__":

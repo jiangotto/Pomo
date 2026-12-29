@@ -644,6 +644,44 @@ module mipi_dphy_lane_aligner_custom (
 		end
 	endgenerate
 
+`ifdef POMO_EXPLICIT_MUX
+    // Keep the 16-way selector as four shared 2:1 stages. This avoids
+    // re-expanding the barrel shifter into wide LUTs on small devices.
+    wire [3:0] phase_sel = locked ? word_phase : sync_offset;
+    wire [22:0] stage8;
+    genvar k8;
+    generate
+        for (k8 = 0; k8 < 23; k8 = k8 + 1) begin : g_mux8
+            LUT3 #(.INIT(8'hCA)) mux (.I0(stream_window[k8]), .I1(stream_window[k8+8]),
+                .I2(phase_sel[3]), .F(stage8[k8]));
+        end
+    endgenerate
+    wire [18:0] stage4;
+    genvar k4;
+    generate
+        for (k4 = 0; k4 < 19; k4 = k4 + 1) begin : g_mux4
+            LUT3 #(.INIT(8'hCA)) mux (.I0(stage8[k4]), .I1(stage8[k4+4]),
+                .I2(phase_sel[2]), .F(stage4[k4]));
+        end
+    endgenerate
+    wire [16:0] stage2;
+    genvar k2;
+    generate
+        for (k2 = 0; k2 < 17; k2 = k2 + 1) begin : g_mux2
+            LUT3 #(.INIT(8'hCA)) mux (.I0(stage4[k2]), .I1(stage4[k2+2]),
+                .I2(phase_sel[1]), .F(stage2[k2]));
+        end
+    endgenerate
+    wire [15:0] stage1;
+    genvar k1;
+    generate
+        for (k1 = 0; k1 < 16; k1 = k1 + 1) begin : g_mux1
+            LUT3 #(.INIT(8'hCA)) mux (.I0(stage2[k1]), .I1(stage2[k1+1]),
+                .I2(phase_sel[0]), .F(stage1[k1]));
+        end
+    endgenerate
+
+`else
 	function [15:0] select_aligned_word;
 		input [31:0] bits;
 		input [3:0] phase;
@@ -660,6 +698,7 @@ module mipi_dphy_lane_aligner_custom (
 		end
 	endfunction
 
+`endif
 	// raw_word[0] is the earliest serial bit produced by IDES16.  The D-PHY
 	// sync byte is transmitted least-significant bit first, so an aligned eight
 	// bit chronological window has the ordinary numeric value 8'hB8.
@@ -675,8 +714,12 @@ module mipi_dphy_lane_aligner_custom (
 			sync_match_half[3], sync_match_half[1]};
 
 		push = 1'b0;
+`ifdef POMO_EXPLICIT_MUX
+		push_data = stage1;
+`else
 		push_data = select_aligned_word(stream_window,
 			locked ? word_phase : sync_offset);
+`endif
 		if (locked) begin
 			push = queue_can_push;
 		end else if (hs_en && sync_found) begin
