@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 
 
 def stage(out, size=None, explicit_mux=False, place=0):
-    base = Path(__file__).resolve().parents[1]
+    base = Path(__file__).resolve().parents[2]
     project = ET.parse(base / "Pomo.gprj")
     files = ["Pomo.gprj", "impl/Pomo_process_config.json"]
     files.extend(node.attrib["path"] for node in project.findall(".//File"))

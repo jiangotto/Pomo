@@ -121,33 +121,39 @@ Clock Lane HS 和 HyperRAM 内部时钟仍然运行。进一步降低静态功�
 
 ## 构建与复核
 
-在仓库根目录使用 Python 3 和 Gowin 1.9.12 build 82029，构建目录必须是新目录。
+正式工程 [Pomo.gprj](../../Pomo.gprj) 直接包含帧状态跨时钟同步和 LP 回读模块。可以在 Gowin EDA 中打开工程，也可以在仓库根目录使用 Python 3 和 Gowin 1.9.12 build 82029 构建副本。每次使用新目录，避免混用旧布局。
 
 ```powershell
-python Firmware/V2/scripts/stage_dcs.py tmp/dcs53-new
+python Firmware/V2/scripts/build/stage_dcs.py tmp/dcs53-new
+if ($LASTEXITCODE) { throw "Failed to stage the V2 project" }
 Push-Location tmp/dcs53-new
-& 'D:/Gowin/Gowin_V1.9.12_x64/IDE/bin/gw_sh.exe' build.tcl
-python ../../Firmware/V2/scripts/apply_drive.py impl/pnr/Pomo.fs DAE2.fs
-Pop-Location
+try {
+    & 'D:/Gowin/Gowin_V1.9.12_x64/IDE/bin/gw_sh.exe' build.tcl
+    if ($LASTEXITCODE) { throw "Gowin build failed" }
+} finally {
+    Pop-Location
+}
 ```
 
-默认 1216×684 工程使用 4480/4608 Logic 和 9/10 BSRAM。原始输出的 User Code 为
-8E2D。DAE2 是本板 SRAM 测试配置的 User Code，包含经板测的 Lane 0 输出驱动位调整。
-脚本只接受完整配置体匹配的指定器件和布局，另存新文件，并复核输出。保留原始位流。
-该调整仅供这块板临时验证，不能直接套用到其他布局、引脚或屏幕。未测定模拟裕量。
-请核对 CK3000 和 TA1123 的 PLL 标称时钟与实际时钟约束。
+构建产物为 `tmp/dcs53-new/impl/pnr/Pomo.fs`。默认 1216×684 参考构建使用
+4480/4608 Logic 和 9/10 BSRAM，原始输出的 User Code 为 `8E2D`。请核对
+CK3000 和 TA1123 提示的 PLL 标称时钟及实际时钟约束。
+
+**板测范围**　此前通过实板 LP 回读的位流包含特定布局的 Lane 0 驱动调整。详见
+[DAE2 SRAM 实验记录](../../experiments/dae2/README.md)。正常构建不执行这项调整。
+原始输出和其他布局必须各自验证 LP 回读。主机读取失败时保持扫描。
 
 另两组离线构建使用共享的四级移位选择器，映射为 Gowin LUT3，保留原有流水线。
 
 ```powershell
-python Firmware/V2/scripts/stage_dcs.py tmp/test800 --size 800 600 --explicit-mux
-python Firmware/V2/scripts/stage_dcs.py tmp/test1024 --size 1024 768 --explicit-mux --place 1
+python Firmware/V2/scripts/build/stage_dcs.py tmp/test800 --size 800 600 --explicit-mux
+python Firmware/V2/scripts/build/stage_dcs.py tmp/test1024 --size 1024 768 --explicit-mux --place 1
 ```
 
 进入相应目录只运行 gw_sh.exe build.tcl。两组配置在参考时钟约束下均无 setup/hold 违例。
 1024×768 使用默认布局 0 时有 4 个 setup 违例。参数只替换有效区域，不能据此直接上屏。
 重新核对板级参数和完整时序报告，再验证实物。其他布局禁止套用 DAE2 驱动补丁。
 
-回归入口位于 scripts/tests。test_hs_crc.py 核对变长包、行宽、对齐和坏包。
+回归命令见[构建和回读测试](../README.md#构建和回读测试)。test_hs_crc.py 核对变长包、行宽、对齐和坏包。
 test_pure_lut.py 核对不同有效像素数、重排、忙状态和异常帧。test_dcs_status.py
 核对请求、快照、序号、回包和方向交接。test_on_demand_b2p.py 核对长空闲后的像素流。
