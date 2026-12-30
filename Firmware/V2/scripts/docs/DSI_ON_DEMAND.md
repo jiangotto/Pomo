@@ -140,7 +140,8 @@ try {
 CK3000 和 TA1123 提示的 PLL 标称时钟及实际时钟约束。
 
 **板测范围**　此前通过实板 LP 回读的位流包含特定布局的 Lane 0 驱动调整。详见
-[DAE2 SRAM 实验记录](../../experiments/dae2/README.md)。正常构建不执行这项调整。
+[DAE2 开发板说明](../../experiments/dae2/README.md)。完整构建自动核对参考布局，匹配后另存
+`impl/pnr/Pomo-DAE2.fs`。确认 `impl/Pomo-DAE2.log` 提示 Ready 后再选择该文件。
 原始输出和其他布局必须各自验证 LP 回读。主机读取失败时保持扫描。
 
 另两组离线构建使用共享的四级移位选择器，映射为 Gowin LUT3，保留原有流水线。

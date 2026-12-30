@@ -1,4 +1,4 @@
-"""Produce the SRAM-only LP output variant of one verified Pomo bitstream."""
+"""Produce the board-specific LP output variant of one verified Pomo bitstream."""
 from hashlib import sha256
 from pathlib import Path
 import sys
