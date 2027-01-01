@@ -39,6 +39,8 @@ module pomo (
 	output wire [11:0]   status_word,
 	output wire         status_toggle,
 
+	input  wire         release_source,
+	output wire         epd_quiet,
 	output wire         epd_gdclk,
 	output wire         epd_gdsp,
 	output wire         epd_sdclk,
@@ -703,7 +705,10 @@ module pomo (
 	assign bo_pixel_comb = frame_valid ? proc_bo : proc_bi;
 
 	always @(posedge clk) begin
-		current_pixel <= (s4_active) ? pixel_comb : 2'b0;
+		// For an orderly shutdown, keep shifting real Source words and
+		// latching NO_DRIVE (00) while the Gate driver selects no rows.
+		// Do not force an optical white/black transition or change the LUT.
+		current_pixel <= (s4_active && !release_source) ? pixel_comb : 2'b00;
 		bo_data <= bo_pixel_comb;
 	end
 
@@ -798,35 +803,50 @@ module pomo (
 	assign epd_sdce = source_sdce;
 	assign epd_data = source_data;
 
-	// Match Caster's Gate phase: CKV is high through HSYNC/HBP/HACT and falls
-	// when HACT enters HFP.  SDLE is asserted at the following HSYNC, so Source
-	// data is latched after the Gate falling edge instead of on that same edge.
-	// Vertical blanking has no DE from which to recover HACT/HFP. Reproduce the
-	// same leading high phase there from the real HSYNC plus the configured video
-	// HBP, then leave CKV low for the rest of the row. This covers both the STV
-	// lead-in and the trailing VFP clock which selects the final Gate row.
-	reg [7:0] epd_gate_hbp_count;
+	// One CKV per selected line. Derive widths in the recovered pixel
+	// domain. HSS and RGB arrive through different FIFOs. An HFP alone
+	// provides no minimum low time. Keep CKV low through XLE and the
+	// low guard, then hold it high at least through the high guard.
+	// The same high guard gives blank lines (including G684) a full pulse.
+	localparam integer GATE_QUANTUM = 16;
+	localparam integer KHZ_NS_PER_CYCLE = 1000000;
+	function integer gate_cycles;
+		input integer ns;
+		begin
+			gate_cycles = (((ns + `EPD_CKV_MARGIN_NS) * `EPD_PIXEL_MAX_KHZ
+			                + KHZ_NS_PER_CYCLE * GATE_QUANTUM - 1)
+			               / (KHZ_NS_PER_CYCLE * GATE_QUANTUM)) * GATE_QUANTUM;
+		end
+	endfunction
+	localparam integer GATE_LOW = gate_cycles(`EPD_CKV_LOW_NS);
+	localparam integer GATE_HIGH = gate_cycles(`EPD_CKV_HIGH_NS);
+	localparam integer GATE_END = GATE_LOW + GATE_HIGH;
+	localparam integer GATE_BITS = $clog2(GATE_END + 1);
+	reg [GATE_BITS-1:0] gate_age;
+	reg epd_gdclk_delay, gate_start_pulse;
+	wire gate_selected = epd_gate_blank || epd_vact;
+	wire gate_window = !rst && !release_source;
+	// Valid lines have room for both phases after HSYNC. The first
+	// Source latch completes before the high phase can begin.
 	always @(posedge clk) begin
-		if (rst || epd_hsync || !epd_gate_blank)
-			epd_gate_hbp_count <= 8'd0;
-		else if (epd_gate_hbp_count < `DEFAULT_HBP)
-			epd_gate_hbp_count <= epd_gate_hbp_count + 8'd1;
+		if (rst || epd_hsync)
+			gate_age <= 0;
+		else if (gate_age < GATE_END)
+			gate_age <= gate_age + 1'b1;
+		epd_gdclk_delay <= gate_window && !epd_hsync && gate_age >= GATE_LOW &&
+		                   ((gate_selected && gate_age < GATE_END) ||
+		                    (epd_vact && !epd_hfp));
+		// Sample STV on the first CKV only. Release well before its fall.
+		gate_start_pulse <= gate_window && epd_gate_start &&
+		                    (gate_age < GATE_LOW + GATE_HIGH / 2);
 	end
-	wire epd_gate_blank_high = epd_gate_blank &&
-		(epd_hsync || (epd_gate_hbp_count < `DEFAULT_HBP));
-	wire epd_gate_active_high = epd_vact &&
-		(epd_hsync || epd_hbp || epd_hact);
-	wire epd_gdclk_pre = epd_gate_blank_high || epd_gate_active_high;
-	reg epd_gdclk_delay;
-	always @(posedge clk) begin
-		if (rst)
-			epd_gdclk_delay <= 1'b0;
-		else
-			epd_gdclk_delay <= epd_gdclk_pre;
-	end
-
 	assign epd_gdclk = epd_gdclk_delay;
-	assign epd_gdsp = epd_gate_start ? 1'b0 : 1'b1;
+	assign epd_gdsp = !gate_start_pulse;
 	assign epd_sdle = epd_source_latch;
+
+	// The final gate shift is in VFP. Wait for delayed VSYNC and idle
+	// Source/Gate pins, with no Source edge scheduled on the clamp cycle.
+	assign epd_quiet = epd_vsync && !source_clk_en && !source_clk &&
+	                   !epd_gdclk_delay && epd_gdsp && !epd_source_latch && source_sdce;
 
 endmodule

@@ -176,7 +176,7 @@ D-PHY Clock     = Pixel Clock × 6
 | `50 0A` | MONO + 蓝噪声 |
 | `50 0B` | GREY |
 | `50 0C` | AUTO LUT |
-| `51 00` | 钳位 EPD 接口并让 PMIC进入待机 |
+| `51 00` | 锁存中性数据、钳位 EPD 接口并让 PMIC 进入待机 |
 | `51 01` | 请求面板重新上电，并重新执行初始化清屏 |
 | `52 A5` | 不切断面板电源，重新执行初始化清屏，完成后返回当前请求的显示模式 |
 
@@ -192,7 +192,7 @@ panel-init-sequence = [
 
 视频运行期间的控制写入仍应作为 HS 短包插入，DSI 控制器保持 Video Mode。不要把 DesignWare DSI Host 的 `MODE_CFG` 临时切到 Command Mode 再切回来：该操作会让视频打包器从任意水平相位重新启动，从而导致画面偏移。Linux 内核面板或 Bridge 驱动通常应通过 `mipi_dsi_generic_write()` 发送。如果使用直接操作寄存器的诊断工具，它必须保持 `MODE_CFG`、`VID_MODE_CFG` 和视频时序不变，只通过通用命令 FIFO 插入 HS 短包。
 
-开机请求默认为开启，但正常 MIPI 固件只有在动态像素 PLL 已经 ready 且保持 lock 后才真正开启面板高压。收到 `51 00` 后，固件先把整套 EPD 接口钳位到无效电平，再让所选 PMIC进入待机：SY7636A 清除 `ON_OFF` 并保持 `EN` 为高，以便继续使用 I2C；TPS65185 则拉低 `PWRUP`。收到 `51 01` 后，Pomo 等待 PMIC 和 HyperRAM 稳定，回到 `INIT_IDLE`，并重新执行 `INIT_CLEARING` 后才恢复正常刷新。`EPD_INTERNAL_TEST` 不依赖 MIPI lock，PMIC由内部测试路径直接请求上电。
+开机请求默认为开启，但正常 MIPI 固件只有在动态像素 PLL 已经 ready 且保持 lock 后才真正开启面板高压。收到 `51 00` 后，主机应继续发送完整视频帧。FPGA 在帧消隐期停止选行，锁存中性 Source 数据，再在下一次安全消隐期钳位输出并让 PMIC 进入待机。SY7636A 使用自动 VCOM 控制，清除 `ON_OFF` 时保持 `EN` 为高，以便继续使用 I2C。TPS65185 则拉低 `PWRUP`。换屏前请核对[关屏顺序与硬件限制](Firmware/V2/scripts/docs/EPD_GATE.md#主机关屏)。收到 `51 01` 后，Pomo 等待 PMIC 和 HyperRAM 稳定，回到 `INIT_IDLE`，并重新执行 `INIT_CLEARING` 后才恢复正常刷新。`EPD_INTERNAL_TEST` 不依赖 MIPI lock，PMIC由内部测试路径直接请求上电。
 
 `52 A5` 不会关闭 PMIC，也不会复位 MIPI 接收器。它会让面板状态机回到 `INIT_IDLE`，在下一个完整帧边界开始 `INIT_CLEARING`，同时保留当前请求的显示模式。固定使用 `A5` 作为确认值，可降低其他短包被误识别为全屏清除命令的概率。
 

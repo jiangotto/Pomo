@@ -12,7 +12,7 @@ POMO 暂停状态机、不停像素 PLL、不切断 HyperRAM 和面板供电的�
   VSS/HSS 和 RGB888 `DT=0x3E` 长包。
 - 不新增 `54` 暂停命令，也不增加 `INIT_PAUSED`。POMO 的加载/清屏状态机保持原样。
 - `50/51/52` 的语义不变；`50` 发送与已保留模式相同的值时仍更新寄存器，但不再请求 PHY
-  IODELAY 重训。不同模式值、`51` 和 `52` 仍按原逻辑处理。
+  IODELAY 重训。`51 00` 保留接收时钟以完成[关屏锁存](EPD_GATE.md)。不同模式值、`51 01` 和 `52` 仍会重训。
 - **仅数据通道回到 LP。** Clock Lane 必须持续输出 HS 时钟。若 Clock Lane 也
   停到 LP，当前像素 PLL 的参考时钟会消失，动态 ODIV 和失锁复位链会触发重新训练、
   视频域复位和 `INIT_CLEARING`。严格停时钟需要独立的时钟保持/切换方案，不在本版范围。
@@ -109,7 +109,7 @@ POMO 状态层保持幂等；本版也让相同的 HS `50 0E` 不再触发 IODEL
 - [mipi_dphy_rx_custom.v](../../src/mipi_dphy_rx_custom.v)：Clock Lane 的 `MIPI_IBUF.HSREN`
   常开，不再跟随 Data Lane 的 `hs_en`。Data Lane 的 `HSREN` 仍只在 HS burst 打开。
 - [tcon_regs.v](../../src/tcon_regs.v)：同值 HS `50` 仍写入模式邮箱，但
-  `hs_retrain_request` 不请求重训；不同模式、`51`、`52` 保持原行为。
+  `hs_retrain_request` 不请求重训；`51 00` 也不请求重训。不同模式、`51 01`、`52` 保持原行为。
 - [test_on_demand_b2p.sv](../tests/test_on_demand_b2p.sv)：验证两帧之间长空闲后的
   vsync、像素顺序、像素数量和 fault 状态。
 - [test_pure_lut.sv](../tests/test_pure_lut.sv)：验证无 VSS 空档期间 POMO 的恢复/波形
@@ -135,14 +135,13 @@ try {
 }
 ```
 
-构建产物为 `tmp/dcs53-new/impl/pnr/Pomo.fs`。默认 1216×684 参考构建使用
+构建产物为 `tmp/dcs53-new/impl/pnr/Pomo.fs`。加入 CKV 保护之前的 1216×684 参考构建使用
 4480/4608 Logic 和 9/10 BSRAM，原始输出的 User Code 为 `8E2D`。请核对
 CK3000 和 TA1123 提示的 PLL 标称时钟及实际时钟约束。
 
-**板测范围**　此前通过实板 LP 回读的位流包含特定布局的 Lane 0 驱动调整。详见
-[DAE2 开发板说明](../../experiments/dae2/README.md)。完整构建自动核对参考布局，匹配后另存
-`impl/pnr/Pomo-DAE2.fs`。确认 `impl/Pomo-DAE2.log` 提示 Ready 后再选择该文件。
-原始输出和其他布局必须各自验证 LP 回读。主机读取失败时保持扫描。
+加入 CKV 保护和中性锁存后，当前参考构建的原始输出为 `29F8`，使用 4582/4608 Logic 和 9/10 BSRAM。增强版 `76AD` 已在该开发板的 SRAM 和内置 Flash 上验证回读。此布局最差 setup 余量为 0.010 ns、hold 余量为 0.413 ns。更改工程或工具版本后需重新检查时序。
+
+**开发板 LP 回读**　完整构建会核对本轮引脚报告、时序、位流格式和 Lane 0 局部配置，符合条件后自动计算新的 UserCode，生成 `impl/pnr/Pomo-LP.fs`。请确认 `impl/Pomo-LP.log` 显示 `Ready`。只重跑布局布线时应重新生成增强版。具体操作和硬件限制见[开发板说明](../../experiments/dae2/README.md)。主机读取失败时保持扫描。
 
 另两组离线构建使用共享的四级移位选择器，映射为 Gowin LUT3，保留原有流水线。
 
@@ -153,8 +152,8 @@ python Firmware/V2/scripts/build/stage_dcs.py tmp/test1024 --size 1024 768 --exp
 
 进入相应目录只运行 gw_sh.exe build.tcl。两组配置在参考时钟约束下均无 setup/hold 违例。
 1024×768 使用默认布局 0 时有 4 个 setup 违例。参数只替换有效区域，不能据此直接上屏。
-重新核对板级参数和完整时序报告，再验证实物。其他布局禁止套用 DAE2 驱动补丁。
+重新核对板级参数和完整时序报告，再验证实物。未通过引脚和局部配置检查的布局不得强行套用驱动调整。
 
 回归命令见[构建和回读测试](../README.md#构建和回读测试)。test_hs_crc.py 核对变长包、行宽、对齐和坏包。
-test_pure_lut.py 核对不同有效像素数、重排、忙状态和异常帧。test_dcs_status.py
+test_dcs_status.py
 核对请求、快照、序号、回包和方向交接。test_on_demand_b2p.py 核对长空闲后的像素流。

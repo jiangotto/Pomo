@@ -38,6 +38,8 @@ module vin_mipi (input wire [11:0] status_word, input wire status_toggle,
 	output wire [3:0]   v_mode_cmd_value,
 	output wire         v_reinit_cmd_valid,
 	output wire         v_power_request,
+	output wire         v_link_ok,
+	output wire         v_window_tick,
 	output wire         v_stream_fault
 );
 
@@ -295,7 +297,7 @@ module vin_mipi (input wire [11:0] status_word, input wire status_toggle,
 		.payload_crc_ok(payload_crc_ok)
 	);
 
-    // Mode changes, power and reinit retrain the PHY. Replaying the retained
+    // Mode changes, power-up and reinit retrain the PHY. Replaying the retained
     // mode value is register-idempotent and must not restart IODELAY training.
     assign retrain_request = receiver_trained && hs_retrain_request;
 
@@ -343,7 +345,8 @@ module vin_mipi (input wire [11:0] status_word, input wire status_toggle,
 	// the physical MIPI clock chain is valid. This leaves both supported PMICs
 	// in STANDBY at boot when no source is connected.
 	wire tcon_power_request;
-	assign v_power_request = tcon_power_request && receiver_trained && pixel_pll_ready && lock;
+	assign v_power_request = tcon_power_request;
+	assign v_link_ok = receiver_trained && pixel_pll_ready && lock;
 
 	mipi_pll_odiv_ctrl u_pixel_pll_ctrl (
 		.clk_ref   (clk),
@@ -352,6 +355,7 @@ module vin_mipi (input wire [11:0] status_word, input wire status_toggle,
 		.pll_lock  (lock),
 		.odsel     (pixel_pll_odsel),
 		.pll_reset (pixel_pll_reset),
+		.window_tick(v_window_tick),
 		.pll_ready (pixel_pll_ready)
 	);
 

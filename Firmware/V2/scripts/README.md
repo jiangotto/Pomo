@@ -28,13 +28,14 @@ python Firmware/V2/scripts/tests/test_waveform_codes.py
 
 ## 构建和回读测试
 
-正式工程入口是 [Pomo.gprj](../Pomo.gprj)。[命令行构建说明](docs/DSI_ON_DEMAND.md#构建与复核)涵盖工程副本、屏幕参数和时序检查。LP 回读和帧状态逻辑直接编入工程。完整构建保留原始位流，另为通过校验的参考布局生成 [DAE2 开发板专用位流](../experiments/dae2/README.md)。仿真和回归测试无需此文件。
+改屏、改 MIPI 时序或验证关屏时，先读 [CKV 脉宽与 Source 锁存](docs/EPD_GATE.md)，其中列出了检查命令和实板验证范围。
+
+正式工程入口是 [Pomo.gprj](../Pomo.gprj)。[命令行构建说明](docs/DSI_ON_DEMAND.md#构建与复核)涵盖工程副本、屏幕参数和时序检查。LP 回读和帧状态逻辑直接编入工程。完整构建保留原始位流，为通过引脚和时序校验的构建另存 [开发板专用位流 Pomo-LP.fs](../experiments/dae2/README.md)。仿真和回归测试无需此文件。
 
 从仓库根目录运行以下测试。默认使用 Windows 上的 ModelSim 2020.4 和 Gowin 1.9.12 GW1N 仿真库。CRC 对照测试需要本地 Git 历史中包含 `062a5c5`。
 
 ```powershell
 python Firmware/V2/scripts/tests/test_dcs_status.py
-python Firmware/V2/scripts/tests/test_pure_lut.py
 python Firmware/V2/scripts/tests/test_hs_crc.py
 python Firmware/V2/scripts/tests/test_on_demand_b2p.py
 python Firmware/V2/scripts/tests/test_mipi_pixel_fifo.py

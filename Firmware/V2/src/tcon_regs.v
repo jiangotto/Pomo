@@ -175,7 +175,8 @@ module tcon_regs (
 		end
 	end
 	wire mode_replay = mode_valid_byte[1] && (mode_sys_byte1 == wc[11:8]);
-	assign hs_retrain_request = power_packet || reinit_packet ||
+	// Preserve pixel clocks until standby drains the final row.
+	assign hs_retrain_request = (power_packet && wc[8]) || reinit_packet ||
 		(mode_packet && !mode_replay);
 
 	// Mode writes cross with stable bundled data and become a one-cycle pulse

@@ -47,6 +47,15 @@
 `define EPD_TEST_CHANGE_FRAMES      85
 `define EPD_TEST_SYS_CLK_HZ         27000000
 
+// E0470A01-AF-S, 6.2.2. At most 1008 Mbps/lane, two lanes, RGB888.
+// Keep in sync with Pomo_2lane.sdc (84 MHz pixel domain), not VOP dclk.
+// Round up to 16-clock boundaries to simplify the small FPGA comparator.
+`define EPD_PIXEL_MAX_KHZ    84000
+`define EPD_CKV_LOW_NS       1000
+`define EPD_CKV_HIGH_NS      1000
+`define EPD_CKV_MARGIN_NS    100
+`define EPD_CKV_MAX_KHZ      200   // Physical Gate clock limit for build checks
+
 // Number of CKV shifts from sampling STV through the shift immediately before
 // G1 is selected. Unlike the MIPI vertical porches, this is a panel property.
 `define EPD_STV_TO_G1_CKV	5

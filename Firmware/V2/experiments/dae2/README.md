@@ -1,29 +1,31 @@
-# DAE2 开发板专用位流
+# Pomo V2 的 Lane 0 LP 驱动增强
 
-本目录保存针对 GW1NSR-4C-QFN48P 的 Lane 0 低功耗输出驱动实验。仅适用于经过核对的 1216×684 参考布局。模拟电平裕量尚未测定，其他走线、芯片、布局和屏幕需要独立验证。仅一块已通过回读与停扫测试的 Pomo 开发板获准固化。其他板卡限 SRAM 验证，通用发行包不包含此位流。
+## 在 Gowin IDE 中使用
 
-帧完成判定、跨时钟同步和 DCS 回读均在 [V2 工程](../../Pomo.gprj) 中实现。这里的 [apply_drive.py](apply_drive.py) 只对已知布局的位流做板级调整。
-
-## Gowin IDE 默认构建
-
-重新打开 `Firmware/V2/Pomo.gprj`，运行包含综合和布局布线的完整构建。Gowin 1.9.12 的综合前脚本 `scripts/build/pomo_pre.tcl` 会调用 PATH 中的 Python 3.8+。它清除上次的专用文件，启动限时四分钟的任务，等待本轮位流和时序报告生成。完整配置体校验通过才会在原文件旁生成专用文件。
+打开 [Pomo.gprj](../../Pomo.gprj)，执行包含综合和布局布线的完整构建。等 `impl/Pomo-LP.log` 写出 `Ready` 后，在编程器中选择 `impl/pnr/Pomo-LP.fs`。以后改显示逻辑仍选同一文件。
 
 | 文件 | 用途 |
-| --- | --- |
-| `impl/pnr/Pomo.fs` | Gowin 原始输出，参考构建的 UserCode 为 `8E2D` |
-| `impl/pnr/Pomo-DAE2.fs` | 本开发板用于 LP 回读的版本，编程器需手动选中该文件 |
-| `impl/Pomo-DAE2.log` | 查看 Ready 或跳过原因 |
+|---|---|
+| `impl/pnr/Pomo.fs` | Gowin 原始输出，始终保留 |
+| `impl/pnr/Pomo-LP.fs` | 当前开发板的 Lane 0 增强版，成功校验后生成 |
+| `impl/Pomo-LP.log` | 原始与增强版 UserCode、文件 SHA256、完成状态或跳过原因 |
 
-仅重跑布局布线不触发综合前脚本。此时请运行一次完整构建，或按下文手工生成并核验本轮产物。修改 RTL、约束、工具版本或屏幕配置都可能改变布局。未知布局不会自动调整。脚本不会更改原始文件、控制下载器或烧录 Flash。
+旧目录名 `dae2` 仅沿用历史路径。文件名不再绑定某个 UserCode。当前参考工程生成 `29F8 → 76AD`，早期工程为 `8E2D → DAE2`。普通 RTL 更新导致 UserCode 变化时无需登记新值。UserCode 是默认构建校验和，不能唯一标识版本。
 
-## 复现参考位流
+[综合前脚本](../../scripts/build/pomo_pre.tcl) 使用 PATH 中的 Python 3.8+，清理旧的增强副本并启动[后台检查](ide_build.py)。它只等待本轮生成的原始位流、布局布线日志、引脚报告和时序报告，最长四分钟。Gowin 报错、超时、文件被替换或任务被新一轮构建取代时不会发布旧文件。整个过程不连接下载器，不改原始输出，不写 Flash。
 
-先按[正式构建说明](../../scripts/docs/DSI_ON_DEMAND.md#构建与复核)生成原始 `Pomo.fs`，保留原件。参考输入的 User Code 为 `8E2D`。从仓库根目录单独运行以下离线步骤。
+**只重新运行布局布线不会触发综合前脚本。** 此时先前的增强文件可能已经过期。优先运行一次完整构建。也可在确认报告与原始位流属于同一轮构建后，从仓库根目录单独执行以下命令。手动命令成功时更新目标文件，失败时保留原文件。
 
 ```powershell
-python Firmware/V2/experiments/dae2/apply_drive.py tmp/dcs53-new/impl/pnr/Pomo.fs tmp/dcs53-new/DAE2.fs
+python Firmware/V2/experiments/dae2/apply_drive.py Firmware/V2/impl/pnr/Pomo.fs Firmware/V2/impl/pnr/Pomo-LP.fs
 ```
 
-脚本检查器件和完整配置体摘要，修改指定输出驱动位并复核结果，生成 User Code 为 `DAE2` 的独立文件。该命令不会连接硬件。若校验失败，应保留原始位流并重新评估器件、引脚和布局，不要替换校验值强行套用。
+## 适用范围
 
-现场验证需保留连续 HS 时钟，先确认 LP 回读和帧号推进，再允许主机停扫。无法确认刷新完成时继续扫描。
+[转换程序](apply_drive.py) 针对 GW1NSR-4C-QFN48P 和 Gowin 1.9.12 build 82029 的未压缩、未加密、启用 CRC 且使用默认 UserCode 的输出。只支持本工程已验证的帧格式。更换器件、引脚、局部配置、工具版本或文件格式时需要重新验证对应条件。检查失败请查看日志，避免手改校验值。
+
+- 从布局报告确认 Lane 0 的 P/N 对应 48/47 脚、IOT11 A/B、双向 MIPI、1.2 V、无上拉下拉和无内部差分终端。时序报告须同时满足 setup、hold 零违例。
+- 读取 IOT11 对应的 4 × 60 位局部配置，与开发板上已经验证的配置核对。仅修改两根引脚对应的 8 个驱动配置位，拒绝重复处理。
+- 转换前后核对命令、每帧 CRC 和整体校验和。用前 494 个主配置帧重新计算默认 UserCode，后续 256 个 BSRAM 初值帧只检查 CRC。算法参考 [Apicula 的 GW1/2 打包实现](https://github.com/YosysHQ/apicula/blob/master/apycula/gowin_pack.py) 和 [FS 帧读取实现](https://github.com/YosysHQ/apicula/blob/master/apycula/bslib.py)。实际运行仅使用 Python 标准库。
+
+引脚驱动调整只在现有 Pomo 开发板上验证，模拟电平裕量尚未测定。构建通过不代表新版本已经通过实板验证。新版本先用 SRAM，保持连续 HS 时钟，确认 DCS 53 回读、帧号推进和停扫恢复。回读失败时主机继续扫描。

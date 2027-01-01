@@ -8,6 +8,7 @@ module mipi_pll_odiv_ctrl (
 	input  wire       pll_lock,
 	output reg  [5:0] odsel,
 	output reg        pll_reset,
+	output wire       window_tick,
 	output reg        pll_ready
 );
 	// 21 bits retain all thresholds.
@@ -70,7 +71,7 @@ module mipi_pll_odiv_ctrl (
 		end
 	endfunction
 	wire [5:0]  measured_odsel = choose_odsel(measured_delta);
-	wire window_tick = (measure_timer == 16'hffff);
+	assign window_tick = (measure_timer == 16'hffff);
 	// Initial lock requires three agreeing windows. A live rate change must be
 	// stable for eight windows before disturbing a working display pipeline.
 	wire initial_candidate_ready = !configured &&

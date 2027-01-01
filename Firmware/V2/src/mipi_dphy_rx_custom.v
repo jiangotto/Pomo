@@ -1,3 +1,4 @@
+`define POMO_EXPLICIT_MUX
 // Copyright Yuhan Jiang 2025-2026
 //
 // This source describes Open Hardware and is licensed under the CERN-OHL-S v2.
@@ -316,7 +317,7 @@ module mipi_iodelay_packet_trainer_custom #(
 	localparam [6:0] MIN_EYE_SPAN = MIN_EYE_TAPS - 1;
 
 	reg [3:0] state;
-	reg [1:0] selected_lane;
+	reg selected_lane;
 	reg [6:0] current_tap;
 	reg [6:0] run_start;
 	reg [6:0] best_start;
@@ -328,6 +329,9 @@ module mipi_iodelay_packet_trainer_custom #(
 	reg        best_valid;
 	reg        boot_locked;
 	reg        retrain_pending;
+	reg        pick_center;
+	always @(posedge clk_word)
+		pick_center <= (state == S_MEASURE);
 
 	function [6:0] fallback_tap;
 		input [1:0] lane_number;
@@ -348,11 +352,6 @@ module mipi_iodelay_packet_trainer_custom #(
 	wire [6:0] candidate_span = current_tap - candidate_start;
 	wire       candidate_preferred = current_good &&
 		(!best_valid || (candidate_span > best_span));
-	wire       final_best_valid = candidate_preferred || best_valid;
-	wire [6:0] final_best_span = candidate_preferred ?
-	                              candidate_span : best_span;
-	wire [6:0] final_best_start = candidate_preferred ?
-	                               candidate_start : best_start;
 	always @(posedge clk_word or negedge reset_n) begin
 		if (!reset_n) begin
 			state <= S_LOAD;
@@ -482,14 +481,8 @@ module mipi_iodelay_packet_trainer_custom #(
 						end
 
 						if (current_tap == 7'd127) begin
-							if (!final_best_valid ||
-							    (final_best_span < MIN_EYE_SPAN)) begin
-								best_start <= selected_fallback;
-								failed <= 1'b1;
-							end else begin
-								best_start <= final_best_start +
-								              final_best_span[6:1];
-							end
+							// The last tap and the running winner use the same
+							// registers. Pick the center on the next word clock.
 							state <= S_SET_HIGH;
 						end else begin
 							state <= S_INC_HIGH;
@@ -512,7 +505,12 @@ module mipi_iodelay_packet_trainer_custom #(
 				end
 
 				S_SET_HIGH: begin
-					if (current_tap == best_start) begin
+					if (pick_center) begin
+						if (!best_valid || best_span < MIN_EYE_SPAN) begin
+							best_start <= selected_fallback;
+							failed <= 1;
+						end else best_start <= best_start + best_span[6:1];
+					end else if (current_tap == best_start) begin
 						// Never release downstream logic while ready still belongs
 						// to the old tap.  The chosen center must acquire a fresh SoT.
 						timeout_count <= 0;
@@ -540,13 +538,13 @@ module mipi_iodelay_packet_trainer_custom #(
 
 				S_FINAL_LOCK: begin
 					if (link_ready) begin
-						if (selected_lane == 2'd1) begin
+						if (selected_lane) begin
 							trained <= 1'b1;
 							state <= S_DONE;
 						end else begin
-							selected_lane <= selected_lane + 1'b1;
+							selected_lane <= 1'b1;
 							current_tap <=
-								fallback_tap(selected_lane + 1'b1);
+								FALLBACK1[6:0];
 							run_start <= 0;
 							best_start <= 0;
 							best_span <= 0;

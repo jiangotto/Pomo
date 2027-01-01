@@ -3,6 +3,8 @@ from pathlib import Path
 import argparse
 import re
 import shutil
+import subprocess
+import sys
 import xml.etree.ElementTree as ET
 
 
@@ -10,7 +12,7 @@ def stage(out, size=None, explicit_mux=False, place=0):
     base = Path(__file__).resolve().parents[2]
     project = ET.parse(base / "Pomo.gprj")
     files = ["Pomo.gprj", "impl/Pomo_process_config.json",
-             "scripts/build/pomo_pre.tcl", "experiments/dae2/ide_build.py",
+             "scripts/build/pomo_pre.tcl", "scripts/build/check_gate.py", "experiments/dae2/ide_build.py",
              "experiments/dae2/apply_drive.py"]
     files.extend(node.attrib["path"] for node in project.findall(".//File"))
     out.mkdir(parents=True, exist_ok=False)
@@ -31,7 +33,10 @@ def stage(out, size=None, explicit_mux=False, place=0):
         config.write_text(source, encoding="utf-8")
     if explicit_mux:
         phy = out / "src/mipi_dphy_rx_custom.v"
-        phy.write_bytes(b"`define POMO_EXPLICIT_MUX\n" + phy.read_bytes())
+        data = phy.read_bytes()
+        if not re.search(rb"(?m)^`define +POMO_EXPLICIT_MUX\b", data):
+            phy.write_bytes(b"`define POMO_EXPLICIT_MUX\n" + data)
+    subprocess.run([sys.executable, str(out / "scripts/build/check_gate.py")], check=True)
     (out / "build.tcl").write_text(
         "open_project {" + (out / "Pomo.gprj").as_posix() + "}\n"
         f"set_option -place_option {place}\nset_option -route_option 1\nrun all\nexit\n",

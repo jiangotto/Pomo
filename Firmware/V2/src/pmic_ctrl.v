@@ -12,6 +12,7 @@ module pmic_ctrl #(
 ) (
 	input  wire clk,                 // 27 MHz
 	input  wire rst_n,
+	input  wire tick,
 	input  wire power_on,            // retained runtime request, high after reset
 
 	output reg  pmic_pwrup,          // pin 21: TPS PWRUP / SY EN
@@ -32,33 +33,21 @@ module pmic_ctrl #(
 	localparam [2:0] LAST_CONFIG = 3'd5;
 `endif
 
-	// Both devices retain the board's original 10 ms startup delay. SY7636A
-	// additionally requires EN high for 2.5 ms before accepting I2C commands.
-	localparam integer PRE_EN_CYCLES  = 270000; // 10 ms at 27 MHz
-	localparam integer EN_WAIT_CYCLES =  67500; // 2.5 ms at 27 MHz
-	localparam integer READY_CYCLES   = 540000; // 20 ms at 27 MHz
-
-	reg [19:0] delay_cnt;
-	reg        start;
-
+	// Reuse the free-running 27 MHz / 65536 reference tick (2.427 ms).
+	// Allow a partial first interval. Six ticks before EN guarantee >=10 ms,
+	// two further intervals before I2C >=2.5 ms, ten after ON >=20 ms.
+	reg [3:0] delay_cnt;
+	reg start;
 	always @(posedge clk or negedge rst_n) begin
 		if (!rst_n) begin
-			start       <= 1'b0;
-			pmic_pwrup  <= 1'b0;
+			start <= 0;
+			pmic_pwrup <= 0;
 		end else begin
 `ifdef PMIC_SY7636A
-			if (!start && (delay_cnt < PRE_EN_CYCLES + EN_WAIT_CYCLES)) begin
-				if (delay_cnt >= PRE_EN_CYCLES - 1)
-					pmic_pwrup <= 1'b1;
-			end else begin
-				pmic_pwrup <= 1'b1;
-				start      <= 1'b1;
-			end
+			if (delay_cnt == 6) pmic_pwrup <= 1;
+			if (delay_cnt == 8) start <= 1;
 `else
-			if (delay_cnt >= PRE_EN_CYCLES)
-				start <= 1'b1;
-			// Keep PWRUP low while programming the TPS65185. Once configured,
-			// power_on directly selects ACTIVE or STANDBY.
+			if (delay_cnt == 6) start <= 1;
 			pmic_pwrup <= power_on && (wr_index >= 4'd12);
 `endif
 		end
@@ -104,7 +93,7 @@ module pmic_ctrl #(
 		pmic_config[1] = {8'h03, 8'h66}; // VPOS/VNEG = +/-15.00 V
 		pmic_config[2] = {8'h01, VCOM_CODE[7:0]};
 		pmic_config[3] = {8'h02, {VCOM_CODE[8], 7'h14}};
-		pmic_config[4] = {8'h00, 8'hC0}; // ON, external VCOM_EN, discharge enabled
+		pmic_config[4] = {8'h00, 8'h80}; // ON, automatic VCOM, discharge enabled
 		pmic_config[5] = 16'h0000;       // unused
 `else
 		pmic_config[0] = {8'h09, 8'hB1}; // UPSEQ0
@@ -123,25 +112,21 @@ module pmic_ctrl #(
 	reg [7:0]  sr_data0;
 	reg [2:0]  config_cnt;
 
-	// Startup and the post-I2C ready delay never overlap. One counter serves
-	// both intervals; transaction states keep it at zero between them.
-	always @(posedge clk or negedge rst_n) begin
-		if (!rst_n)
-			delay_cnt <= 20'd0;
-		else if (!start) begin
 `ifdef PMIC_SY7636A
-			if (delay_cnt < PRE_EN_CYCLES + EN_WAIT_CYCLES)
+	// The request may change between launching ON_OFF and its I2C ACK.
+	reg sent_on;
+	always @(posedge clk)
+		if (wr_index == 4'd9 && wr_reg == 0)
+			sent_on <= reg_data[7];
 `else
-			if (delay_cnt < PRE_EN_CYCLES)
+	wire sent_on = power_on;
 `endif
-				delay_cnt <= delay_cnt + 20'd1;
-			else
-				delay_cnt <= 20'd0;
-		end else if ((wr_index == 4'd12) && power_on) begin
-			if (delay_cnt < READY_CYCLES)
-				delay_cnt <= delay_cnt + 20'd1;
-		end else
-			delay_cnt <= 20'd0;
+
+	// The power-on and post-I2C windows never overlap.
+	always @(posedge clk or negedge rst_n) begin
+		if (!rst_n) delay_cnt <= 0;
+		else if (start && (wr_index != 12 || !power_on)) delay_cnt <= 0;
+		else if (tick && delay_cnt != 10) delay_cnt <= delay_cnt + 1'b1;
 	end
 
 	always @(*) begin
@@ -161,7 +146,7 @@ module pmic_ctrl #(
 				// Keep EN high in STANDBY. Clearing ON_OFF starts the PMIC's
 				// specified power-down and active-discharge sequence.
 				reg_data = ((config_cnt == LAST_CONFIG) && !power_on) ?
-					8'h40 : pmic_config[config_cnt][7:0];
+					8'h00 : pmic_config[config_cnt][7:0];
 `else
 				reg_data = pmic_config[config_cnt][7:0];
 `endif
@@ -218,7 +203,7 @@ module pmic_ctrl #(
 								wr_reg     <= 2'd0;
 							end else if (wr_index == 4'd11) begin
 								if (config_cnt == LAST_CONFIG) begin
-									wr_index  <= power_on ? 4'd12 : 4'd13;
+									wr_index  <= sent_on ? 4'd12 : 4'd13;
 								end else begin
 									config_cnt <= config_cnt + 3'd1;
 									wr_index   <= 4'd3;
@@ -243,7 +228,7 @@ module pmic_ctrl #(
 `else
 					wr_index <= 4'd13;
 `endif
-				end else if (delay_cnt >= READY_CYCLES) begin
+				end else if (delay_cnt == 10) begin
 					done_flag <= 1'b1;
 				end
 			end else if (wr_index == 4'd13) begin

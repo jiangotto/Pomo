@@ -176,7 +176,7 @@ The display mode and panel power request can be changed without rebuilding the F
 | `50 0A` | MONO + blue noise |
 | `50 0B` | GREY |
 | `50 0C` | AUTO LUT |
-| `51 00` | Clamp the EPD interface and place the PMIC in standby |
+| `51 00` | Latch neutral source data, clamp the EPD interface and place the PMIC in standby |
 | `51 01` | Request panel power-on; the normal initialization clear runs again |
 | `52 A5` | Restart the initialization clear without cycling panel power, then return to the requested display mode |
 
@@ -192,7 +192,7 @@ panel-init-sequence = [
 
 During active video, insert control writes as HS short packets while the DSI controller remains in video mode. Do **not** switch the DesignWare DSI host's `MODE_CFG` to command mode and back: doing so restarts the video packetizer at an arbitrary horizontal phase and can shift the image. A Linux kernel panel/bridge driver should normally issue the packet through `mipi_dsi_generic_write()`. If a diagnostic register-level tool is used, it must leave `MODE_CFG`, `VID_MODE_CFG`, and the running video timing unchanged and only enqueue the HS short packet through the generic-command FIFO.
 
-The power request defaults to ON, but in the normal MIPI build the physical panel rails remain off until the dynamically configured pixel PLL is ready and locked. `51 00` first clamps the complete EPD interface to its inactive levels, then places the selected PMIC in standby. For SY7636A this clears `ON_OFF` while keeping `EN` high so I2C remains available; for TPS65185 it lowers `PWRUP`. After `51 01`, Pomo waits for the PMIC and HyperRAM, returns to `INIT_IDLE`, and performs `INIT_CLEARING` before normal updates resume. `EPD_INTERNAL_TEST` does not require a MIPI lock and powers the PMIC from the internal test path.
+The power request defaults to ON, but in the normal MIPI build the physical panel rails remain off until the dynamically configured pixel PLL is ready and locked. Keep video running after `51 00`. The FPGA stops gate selection at a frame blank, latches neutral source data and clamps the outputs at the next safe blank before requesting standby. SY7636A uses automatic VCOM control and clears `ON_OFF` with `EN` held high for I2C. TPS65185 lowers `PWRUP`. Review the [shutdown sequence and hardware limits](Firmware/V2/scripts/docs/EPD_GATE.md#主机关屏) before changing panels. After `51 01`, Pomo waits for the PMIC and HyperRAM, returns to `INIT_IDLE`, and performs `INIT_CLEARING` before normal updates resume. `EPD_INTERNAL_TEST` does not require a MIPI lock and powers the PMIC from the internal test path.
 
 `52 A5` leaves the PMIC and MIPI receiver running. It returns the panel state machine to `INIT_IDLE`, starts `INIT_CLEARING` on the next clean frame boundary, and preserves the currently requested display mode. The fixed `A5` key reduces the chance that an unrelated short packet accidentally requests a full clear.
 

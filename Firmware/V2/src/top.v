@@ -80,12 +80,23 @@ module top (
 	// PMIC control
 	// =========================================================================
 	wire pmic_ready;
-	wire mipi_power_request;
+	wire mipi_power_request, mipi_link_ok, mipi_tick;
+	wire epd_sdle_raw;
+	wire epd_quiet, panel_output_enable, release_source;
+	wire vin_pclk;
 	wire panel_power_request;
 	`ifdef EPD_INTERNAL_TEST
 	assign panel_power_request = 1'b1;
+	assign panel_output_enable = sys_ready;
+	assign release_source = 1'b0;
 	`else
-	assign panel_power_request = mipi_power_request;
+	panel_stop u_panel_stop (
+		.sys_clk(sys_clk), .pixel_clk(vin_pclk), .rst_n(sys_rst_n),
+		.link_ok(mipi_link_ok), .requested(mipi_power_request),
+		.tick(mipi_tick), .ready(sys_ready), .quiet(epd_quiet),
+		.source_latch(epd_sdle_raw), .release_source(release_source),
+		.pmic_on(panel_power_request), .pins_on(panel_output_enable)
+	);
 	`endif
 	assign sys_ready = pmic_ready & init_done;
 
@@ -94,6 +105,7 @@ module top (
 	) u_pmic_ctrl (
 		.clk           (sys_clk),
 		.rst_n         (sys_rst_n),
+		.tick          (mipi_tick),
 		.power_on      (panel_power_request),
 		.pmic_pwrup    (pmic_pwrup),
 		.pmic_sda      (pmic_sda),
@@ -105,7 +117,6 @@ module top (
 	// =========================================================================
 	// Selectable video input stream
 	// =========================================================================
-	wire        vin_pclk;
 	wire        vin_vsync;
 	wire        vin_hsync;
 	wire        vin_de;
@@ -157,6 +168,7 @@ module top (
 		.v_mode_cmd_value(mipi_mode_cmd_value),
 		.v_reinit_cmd_valid(mipi_reinit_cmd_valid),
 		.v_power_request(mipi_power_request),
+		.v_link_ok(mipi_link_ok), .v_window_tick(mipi_tick),
 		.v_stream_fault(mipi_stream_fault)
 	);
 
@@ -243,10 +255,8 @@ module top (
 	wire        epd_gdclk_raw;
 	wire        epd_gdsp_raw;
 	wire        epd_sdclk_raw;
-	wire        epd_sdle_raw;
 	wire        epd_sdce_raw;
 	wire [15:0] epd_data_raw;
-	wire        panel_output_enable = sys_ready & panel_power_request;
 	localparam [20:0] EPD_OUTPUT_SAFE = {1'b0, 1'b1, 1'b0, 1'b0, 1'b1, 16'b0};
 
 	assign {epd_gdclk, epd_gdsp, epd_sdclk, epd_sdle, epd_sdce, epd_data} =
@@ -290,6 +300,8 @@ module top (
 		.active_mode(active_mode),
 		.status_word(pomo_status_word),
 		.status_toggle(pomo_status_toggle),
+		.epd_quiet  (epd_quiet),
+		.release_source(release_source),
 		.epd_gdclk  (epd_gdclk_raw),
 		.epd_gdsp   (epd_gdsp_raw),
 		.epd_sdclk  (epd_sdclk_raw),
@@ -443,4 +455,58 @@ module top (
 //        end
 //    end
 
+endmodule
+
+// Graceful OFF for a live link. Keep an independent, asynchronous
+// hardware clamp on loss of lock, even if there are no more pixel edges.
+module panel_stop #(parameter WATCH_BITS = 5) (
+	input wire sys_clk, pixel_clk, rst_n, link_ok, requested, ready, quiet, tick,
+	input wire source_latch,
+	output reg release_source,
+	output wire pmic_on, pins_on
+);
+	(* ASYNC_REG = "TRUE", syn_preserve = 1 *) reg [1:0] want;
+	(* ASYNC_REG = "TRUE", syn_preserve = 1 *) reg [1:0] ack;
+	reg parked, latched;
+	always @(posedge pixel_clk or negedge rst_n)
+		if (!rst_n) begin
+			want <= 0;
+			parked <= 0;
+			release_source <= 0;
+			latched <= 0;
+		end else begin
+			want <= {want[0], requested};
+			// A quiet window can occur repeatedly during one VSYNC.
+			// Require an actual XLE between two blanks. quiet requires
+			// XLE low, so the entire latch pulse precedes the clamp.
+			latched <= release_source && (source_latch || latched);
+			if (quiet) begin
+				release_source <= !want[1];
+				parked <= !want[1] && latched;
+			end
+		end
+
+	// A stopped host can leave the clock running without VSYNC. Bound
+	// that failure with 31 ticks of the existing 65536-cycle PLL window.
+	reg [WATCH_BITS-1:0] age;
+	reg powered;
+	reg expired;
+	always @(posedge sys_clk or negedge rst_n)
+		if (!rst_n) begin
+			ack <= 0;
+			age <= 0;
+			expired <= 0;
+			powered <= 0;
+		end else begin
+			ack <= {ack[0],parked};
+			if (requested || !powered) age <= 0;
+			else if (tick) age <= age + 1'b1;
+			// Register the terminal count so a carry cannot glitch the clamp.
+			expired <= !requested && powered && (&age || expired);
+			if (!link_ok) powered <= 0;
+			else if (requested) powered <= 1;
+			else if (ack[1] || expired || !ready) powered <= 0;
+		end
+	assign pmic_on = powered && link_ok;
+	assign pins_on = pmic_on && ready && !parked && !expired;
 endmodule
